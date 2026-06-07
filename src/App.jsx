@@ -2,7 +2,6 @@ import { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import Prism from 'prismjs';
 import 'prismjs/components/prism-java';
-import 'prismjs/themes/prism-tomorrow.min.css';
 
 function App() {
   const [config, setConfig] = useState(null);
@@ -10,6 +9,7 @@ function App() {
   const [chapterData, setChapterData] = useState({ type: 'html', content: '' });
   const [loading, setLoading] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(window.innerWidth > 1024);
+  const [rightSidebarOpen, setRightSidebarOpen] = useState(window.innerWidth > 1280);
   const [theme, setTheme] = useState('dark');
   const [headings, setHeadings] = useState([]);
   
@@ -53,7 +53,17 @@ function App() {
         return res.text();
       })
       .then(text => {
-        setChapterData({ type: chapterType, content: text });
+        let processedText = text;
+        if (chapterType === 'html') {
+          // Remove <style> tags injected by AI
+          processedText = processedText.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+          // Extract only the body content if a full HTML document was provided
+          const bodyMatch = processedText.match(/<body[^>]*>([\s\S]*)<\/body>/i);
+          if (bodyMatch) {
+            processedText = bodyMatch[1];
+          }
+        }
+        setChapterData({ type: chapterType, content: processedText });
         setLoading(false);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       })
@@ -199,11 +209,11 @@ function App() {
             <div className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block">{config.subtitle}</div>
           </div>
         </a>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 md:gap-3">
           <button 
             className="w-9 h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center transition-colors hover:border-blue-500 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20" 
             onClick={() => setSidebarOpen(!sidebarOpen)} 
-            title="Toggle Sidebar"
+            title="Toggle Left Menu"
             style={{ display: window.innerWidth > 1024 ? 'flex' : 'none' }}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transform: sidebarOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.3s' }}>
@@ -211,9 +221,11 @@ function App() {
               <line x1="9" y1="3" x2="9" y2="21"></line>
             </svg>
           </button>
+          
           <button className="w-9 h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center transition-colors hover:border-blue-500 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title="Toggle Theme">
             {theme === 'dark' ? '☀️' : '🌙'}
           </button>
+          
           <button className="w-9 h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex lg:hidden items-center justify-center transition-colors hover:border-blue-500 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20" onClick={() => setSidebarOpen(!sidebarOpen)} title="Menu">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
           </button>
@@ -300,8 +312,11 @@ function App() {
         
         {/* RIGHT STICKY TOC */}
         {!loading && headings.length > 0 && (
-          <div className="hidden xl:block w-64 shrink-0 sticky top-24 pr-8 pb-24 max-h-[calc(100vh-6rem)] overflow-y-auto">
-            <h4 className="text-sm font-bold uppercase tracking-widest text-slate-900 dark:text-white mb-5">On This Page</h4>
+          <div className={`hidden xl:block shrink-0 sticky top-24 pb-24 max-h-[calc(100vh-6rem)] transition-all duration-500 ease-in-out ${rightSidebarOpen ? 'w-64 pr-8 opacity-100 translate-x-0' : 'w-0 pr-0 opacity-0 translate-x-full overflow-hidden'}`}>
+            <h4 className="text-sm font-bold uppercase tracking-widest text-slate-900 dark:text-white mb-5 flex items-center gap-2">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+              On This Page
+            </h4>
             <ul className="space-y-3 text-[13px] border-l border-slate-200 dark:border-slate-800 ml-1">
               {headings.map((h, i) => (
                 <li key={i} className={h.level === 'h4' ? 'pl-6' : 'pl-4'}>
@@ -323,6 +338,24 @@ function App() {
               ))}
             </ul>
           </div>
+        )}
+
+        {/* FLOATING TOC TOGGLE (COOL STYLE) */}
+        {!loading && headings.length > 0 && (
+          <button
+            onClick={() => setRightSidebarOpen(!rightSidebarOpen)}
+            className={`hidden xl:flex fixed top-32 transition-all duration-500 ease-in-out z-40 items-center justify-center shadow-sm hover:shadow-md border border-r-0 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer ${rightSidebarOpen ? 'right-[245px] w-8 h-10 rounded-l-lg bg-slate-50 dark:bg-slate-900/50 backdrop-blur-sm' : 'right-0 w-12 h-14 rounded-l-2xl'}`}
+            title={rightSidebarOpen ? "Close Table of Contents" : "Open Table of Contents"}
+          >
+            <svg 
+              width={rightSidebarOpen ? "16" : "22"} 
+              height={rightSidebarOpen ? "16" : "22"} 
+              viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" 
+              style={{ transform: rightSidebarOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.5s ease-in-out' }}
+            >
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+          </button>
         )}
       </main>
     </div>

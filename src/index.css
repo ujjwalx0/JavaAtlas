@@ -75,37 +75,26 @@
     @apply inline-flex items-center text-xs px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 font-mono;
   }
 
-  .comparison-table {
-    @apply w-full border-collapse my-8 text-sm rounded-xl overflow-hidden block md:table shadow-sm border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 !important;
+  .comparison-table, .prose table {
+    @apply w-full border-collapse my-8 text-sm rounded-xl block md:table shadow-sm border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto !important;
+    /* Force word break on extremely long unbreakable strings */
+    word-break: break-word;
+    -webkit-overflow-scrolling: touch;
   }
-  .comparison-table thead tr {
+  .comparison-table thead tr, .prose thead {
     @apply bg-slate-100/80 dark:bg-slate-800/80 border-b-2 border-slate-200 dark:border-slate-800 !important;
   }
-  .comparison-table th {
-    @apply p-4 text-left text-[13px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 !important;
+  .comparison-table th, .prose th {
+    @apply p-4 text-left text-[13px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 bg-slate-50/50 dark:bg-slate-800/30 !important;
+    white-space: normal;
   }
-  .comparison-table tbody tr {
+  .comparison-table tbody tr, .prose tbody tr {
     @apply border-b border-slate-100 dark:border-slate-800/50 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors !important;
   }
-  .comparison-table td {
+  .comparison-table td, .prose td {
     @apply p-4 align-top text-slate-700 dark:text-slate-300 leading-relaxed !important;
-  }
-
-  /* Make generic markdown tables look just as good */
-  .prose table {
-    @apply w-full border-collapse my-8 text-sm rounded-xl overflow-hidden md:table shadow-sm border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 !important;
-  }
-  .prose thead {
-    @apply bg-slate-100/80 dark:bg-slate-800/80 border-b-2 border-slate-200 dark:border-slate-800 !important;
-  }
-  .prose th {
-    @apply p-4 text-left text-[13px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 !important;
-  }
-  .prose tbody tr {
-    @apply border-b border-slate-100 dark:border-slate-800/50 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors !important;
-  }
-  .prose td {
-    @apply p-4 align-top text-slate-700 dark:text-slate-300 leading-relaxed !important;
+    white-space: normal;
+    min-width: 120px;
   }
 
   .qa-block {
@@ -128,10 +117,24 @@
   }
   
   .diagram-container {
-    @apply bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 my-8 overflow-auto;
+    @apply bg-white dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 md:p-8 my-8 overflow-x-auto shadow-sm flex flex-col items-center;
   }
   .diagram-title {
-    @apply text-sm font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-5 flex items-center;
+    @apply text-sm font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-6 flex items-center w-full;
+  }
+  .diagram-container svg {
+    @apply max-w-full h-auto drop-shadow-sm min-w-[500px] transition-all duration-300;
+    /* Ensures SVGs don't get squashed unreadably small on mobile, allowing graceful horizontal scroll */
+  }
+  
+  /* Smartly invert dark-themed SVG diagrams when in Light Mode */
+  html:not(.dark) .diagram-container svg {
+    filter: invert(1) hue-rotate(180deg) brightness(1.1);
+  }
+
+  /* Two Column Layout (used by AI chapters) */
+  .two-col {
+    @apply grid grid-cols-1 xl:grid-cols-2 gap-6 my-8 items-stretch;
   }
 
   /* Code Block injected UI */
@@ -171,6 +174,7 @@ pre[class*="language-"] {
   @apply bg-transparent !important;
   @apply m-0 p-5 overflow-x-auto text-[13.5px] leading-relaxed font-mono text-slate-800 dark:text-[#c8d8ff] !important;
 }
+
 /* Inline Code & Highlights */
 code {
   @apply font-mono text-[0.85em] bg-[#f1f5f9] dark:bg-[#1e293b] text-[#2563eb] dark:text-[#60a5fa] px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 font-semibold !important;
@@ -185,11 +189,24 @@ pre code {
   @apply bg-transparent p-0 border-none font-normal text-inherit !important;
 }
 
-/* Syntax highlight colors mapping for Prism */
-.kw { @apply text-purple-600 dark:text-[#c792ea]; }
-.ty { @apply text-blue-600 dark:text-[#82aaff]; }
-.fn { @apply text-cyan-600 dark:text-[#82cfff]; }
-.st { @apply text-green-600 dark:text-[#c3e88d]; }
-.cm { @apply text-slate-500 dark:text-[#546e7a] italic; }
-.nu { @apply text-orange-600 dark:text-[#f78c6c]; }
-.an { @apply text-amber-600 dark:text-[#ffcb6b]; }
+/* Adaptive Syntax Highlighting (Light & Dark) */
+.token.comment, .token.prolog, .token.doctype, .token.cdata { @apply text-slate-400 dark:text-slate-500; font-style: italic; }
+.token.punctuation { @apply text-slate-500 dark:text-slate-400; }
+.token.namespace { @apply opacity-70; }
+.token.property, .token.tag, .token.boolean, .token.number, .token.constant, .token.symbol, .token.deleted { @apply text-pink-600 dark:text-pink-400; }
+.token.selector, .token.attr-name, .token.string, .token.char, .token.builtin, .token.inserted { @apply text-green-600 dark:text-green-400; }
+.token.operator, .token.entity, .token.url, .language-css .token.string, .style .token.string { @apply text-amber-600 dark:text-amber-300; }
+.token.atrule, .token.attr-value, .token.keyword { @apply text-blue-600 dark:text-blue-400 font-semibold; }
+.token.function, .token.class-name { @apply text-purple-600 dark:text-purple-400 font-semibold; }
+.token.regex, .token.important, .token.variable { @apply text-orange-600 dark:text-orange-400; }
+.token.important, .token.bold { font-weight: bold; }
+.token.italic { font-style: italic; }
+
+/* Keep legacy classes just in case */
+.kw { @apply text-blue-600 dark:text-blue-400 font-semibold; }
+.ty { @apply text-purple-600 dark:text-purple-400 font-semibold; }
+.fn { @apply text-cyan-600 dark:text-cyan-400; }
+.st { @apply text-green-600 dark:text-green-400; }
+.cm { @apply text-slate-400 dark:text-slate-500; font-style: italic; }
+.nu { @apply text-orange-600 dark:text-orange-400; }
+.an { @apply text-amber-600 dark:text-amber-400; }
