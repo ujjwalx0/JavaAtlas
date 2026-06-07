@@ -1,0 +1,1706 @@
+
+<section id="ch-jvm">
+
+  <div class="chapter-header">
+    <h2>Chapter 2: JVM Architecture &amp; Java Internals</h2>
+    <div class="chapter-meta">
+      <span class="badge">Core Platform</span>
+      <span class="badge">GC Tuning</span>
+      <span class="badge">Memory Model</span>
+      <span class="badge">JIT Compilation</span>
+      <span class="badge">Production Critical</span>
+    </div>
+    <p>
+      The Java Virtual Machine is the runtime foundation of every Java application deployed at scale. Understanding how the JVM manages memory, compiles bytecode, loads classes, and enforces memory ordering semantics is not optional for senior engineers — it is the difference between diagnosing a production GC pause in minutes versus hours, tuning heap parameters with confidence, or understanding why a <code>volatile</code> keyword matters in a multithreaded system. This chapter dives into the JVM's internals with the precision expected in FAANG-level system design and debugging discussions.
+    </p>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════
+       SECTION 1: JVM ARCHITECTURE OVERVIEW
+  ════════════════════════════════════════════════════════════════════ -->
+  <h3>1. JVM Architecture Overview</h3>
+  <p>
+    The Java Virtual Machine is a process-level virtual machine defined by the <em>JVM Specification</em> (not by any single implementation). HotSpot (Oracle/OpenJDK) is the dominant production implementation, but GraalVM, OpenJ9, and Azul Zing are significant alternatives. All share the same high-level architectural subsystems:
+  </p>
+
+  <!-- JVM Architecture SVG -->
+  <div class="diagram-container">
+    <svg viewBox="0 0 860 560" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:860px;display:block;margin:0 auto;">
+      <defs>
+        <linearGradient id="headerGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#16213e"/>
+          <stop offset="100%" stop-color="#0f3460"/>
+        </linearGradient>
+        <linearGradient id="blueGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#1a4a7a"/>
+          <stop offset="100%" stop-color="#0d2d4f"/>
+        </linearGradient>
+        <linearGradient id="greenGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#1a5c3a"/>
+          <stop offset="100%" stop-color="#0d3322"/>
+        </linearGradient>
+        <linearGradient id="purpleGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#3d1a6e"/>
+          <stop offset="100%" stop-color="#200d3c"/>
+        </linearGradient>
+        <linearGradient id="orangeGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#7a3a1a"/>
+          <stop offset="100%" stop-color="#4f2010"/>
+        </linearGradient>
+        <marker id="arrow" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#7ec8e3"/>
+        </marker>
+      </defs>
+
+      <!-- Background -->
+      <rect width="860" height="560" rx="12" fill="#0a0a1a"/>
+
+      <!-- Title -->
+      <text x="430" y="32" text-anchor="middle" font-family="monospace" font-size="15" font-weight="bold" fill="#7ec8e3">JVM Architecture — HotSpot Implementation</text>
+
+      <!-- Layer 0: Java Source -->
+      <rect x="20" y="50" width="820" height="48" rx="8" fill="url(#headerGrad)" stroke="#7ec8e3" stroke-width="1.5"/>
+      <text x="430" y="70" text-anchor="middle" font-family="monospace" font-size="12" fill="#aad4f5">Java Source (.java)</text>
+      <text x="430" y="86" text-anchor="middle" font-family="monospace" font-size="11" fill="#6a9cc7">javac → Bytecode (.class files, JAR/WAR)</text>
+
+      <!-- Arrow down -->
+      <line x1="430" y1="98" x2="430" y2="116" stroke="#7ec8e3" stroke-width="2" marker-end="url(#arrow)"/>
+
+      <!-- CLASS LOADER SUBSYSTEM -->
+      <rect x="20" y="118" width="820" height="100" rx="8" fill="#0d1a2e" stroke="#4fa3d1" stroke-width="1.5"/>
+      <text x="30" y="136" font-family="monospace" font-size="11" fill="#4fa3d1" font-weight="bold">CLASS LOADER SUBSYSTEM</text>
+
+      <rect x="40" y="143" width="180" height="64" rx="6" fill="url(#blueGrad)" stroke="#7ec8e3" stroke-width="1"/>
+      <text x="130" y="164" text-anchor="middle" font-family="monospace" font-size="11" fill="#aad4f5" font-weight="bold">Bootstrap CL</text>
+      <text x="130" y="180" text-anchor="middle" font-family="monospace" font-size="10" fill="#7a9fbf">rt.jar / java.base</text>
+      <text x="130" y="196" text-anchor="middle" font-family="monospace" font-size="10" fill="#7a9fbf">native (C++)</text>
+
+      <rect x="240" y="143" width="180" height="64" rx="6" fill="url(#blueGrad)" stroke="#7ec8e3" stroke-width="1"/>
+      <text x="330" y="164" text-anchor="middle" font-family="monospace" font-size="11" fill="#aad4f5" font-weight="bold">Platform CL</text>
+      <text x="330" y="180" text-anchor="middle" font-family="monospace" font-size="10" fill="#7a9fbf">java.se.*  modules</text>
+      <text x="330" y="196" text-anchor="middle" font-family="monospace" font-size="10" fill="#7a9fbf">(ext ClassLoader ≤11)</text>
+
+      <rect x="440" y="143" width="180" height="64" rx="6" fill="url(#blueGrad)" stroke="#7ec8e3" stroke-width="1"/>
+      <text x="530" y="164" text-anchor="middle" font-family="monospace" font-size="11" fill="#aad4f5" font-weight="bold">Application CL</text>
+      <text x="530" y="180" text-anchor="middle" font-family="monospace" font-size="10" fill="#7a9fbf">-classpath / -cp</text>
+      <text x="530" y="196" text-anchor="middle" font-family="monospace" font-size="10" fill="#7a9fbf">URLClassLoader</text>
+
+      <rect x="640" y="143" width="180" height="64" rx="6" fill="url(#blueGrad)" stroke="#4d9e7e" stroke-width="1"/>
+      <text x="730" y="164" text-anchor="middle" font-family="monospace" font-size="11" fill="#aad4f5" font-weight="bold">Custom CL</text>
+      <text x="730" y="180" text-anchor="middle" font-family="monospace" font-size="10" fill="#7a9fbf">OSGi / Spring Boot /</text>
+      <text x="730" y="196" text-anchor="middle" font-family="monospace" font-size="10" fill="#7a9fbf">Hot-reload frameworks</text>
+
+      <!-- Arrow down -->
+      <line x1="430" y1="218" x2="430" y2="236" stroke="#7ec8e3" stroke-width="2" marker-end="url(#arrow)"/>
+
+      <!-- RUNTIME DATA AREAS -->
+      <rect x="20" y="238" width="820" height="120" rx="8" fill="#0a1a10" stroke="#4d9e7e" stroke-width="1.5"/>
+      <text x="30" y="256" font-family="monospace" font-size="11" fill="#4d9e7e" font-weight="bold">RUNTIME DATA AREAS</text>
+
+      <!-- Shared areas -->
+      <rect x="40" y="263" width="280" height="80" rx="6" fill="url(#greenGrad)" stroke="#4d9e7e" stroke-width="1"/>
+      <text x="180" y="282" text-anchor="middle" font-family="monospace" font-size="11" fill="#a0e0b0" font-weight="bold">Heap (Shared)</text>
+      <text x="180" y="298" text-anchor="middle" font-family="monospace" font-size="10" fill="#7abf8a">Young Gen (Eden+S0+S1)</text>
+      <text x="180" y="312" text-anchor="middle" font-family="monospace" font-size="10" fill="#7abf8a">Old Gen (Tenured)</text>
+      <text x="180" y="326" text-anchor="middle" font-family="monospace" font-size="10" fill="#7abf8a">-Xms / -Xmx</text>
+
+      <rect x="340" y="263" width="160" height="80" rx="6" fill="url(#purpleGrad)" stroke="#9d70d4" stroke-width="1"/>
+      <text x="420" y="282" text-anchor="middle" font-family="monospace" font-size="11" fill="#d0a0f0" font-weight="bold">Metaspace</text>
+      <text x="420" y="298" text-anchor="middle" font-family="monospace" font-size="10" fill="#a078c8">Class metadata</text>
+      <text x="420" y="312" text-anchor="middle" font-family="monospace" font-size="10" fill="#a078c8">Method bytecode</text>
+      <text x="420" y="326" text-anchor="middle" font-family="monospace" font-size="10" fill="#a078c8">Native mem (Java 8+)</text>
+
+      <!-- Per-thread areas -->
+      <rect x="520" y="263" width="140" height="80" rx="6" fill="url(#orangeGrad)" stroke="#d4903a" stroke-width="1"/>
+      <text x="590" y="282" text-anchor="middle" font-family="monospace" font-size="11" fill="#f0c080" font-weight="bold">JVM Stack</text>
+      <text x="590" y="298" text-anchor="middle" font-family="monospace" font-size="10" fill="#c8983a">Stack Frames</text>
+      <text x="590" y="312" text-anchor="middle" font-family="monospace" font-size="10" fill="#c8983a">per thread</text>
+      <text x="590" y="326" text-anchor="middle" font-family="monospace" font-size="10" fill="#c8983a">-Xss</text>
+
+      <rect x="675" y="263" width="150" height="80" rx="6" fill="#1a1a3a" stroke="#7070c8" stroke-width="1"/>
+      <text x="750" y="282" text-anchor="middle" font-family="monospace" font-size="11" fill="#c0c0f0" font-weight="bold">PC + Native Stack</text>
+      <text x="750" y="298" text-anchor="middle" font-family="monospace" font-size="10" fill="#9090c0">Program Counter</text>
+      <text x="750" y="312" text-anchor="middle" font-family="monospace" font-size="10" fill="#9090c0">Native Method Stack</text>
+      <text x="750" y="326" text-anchor="middle" font-family="monospace" font-size="10" fill="#9090c0">per thread</text>
+
+      <!-- Arrow down -->
+      <line x1="430" y1="358" x2="430" y2="376" stroke="#7ec8e3" stroke-width="2" marker-end="url(#arrow)"/>
+
+      <!-- EXECUTION ENGINE -->
+      <rect x="20" y="378" width="820" height="100" rx="8" fill="#1a1a0a" stroke="#c8a830" stroke-width="1.5"/>
+      <text x="30" y="396" font-family="monospace" font-size="11" fill="#c8a830" font-weight="bold">EXECUTION ENGINE</text>
+
+      <rect x="40" y="403" width="180" height="64" rx="6" fill="#2a2510" stroke="#c8a830" stroke-width="1"/>
+      <text x="130" y="424" text-anchor="middle" font-family="monospace" font-size="11" fill="#f0d870" font-weight="bold">Interpreter</text>
+      <text x="130" y="440" text-anchor="middle" font-family="monospace" font-size="10" fill="#b09840">Bytecode → native ops</text>
+      <text x="130" y="456" text-anchor="middle" font-family="monospace" font-size="10" fill="#b09840">Fast startup, slow exec</text>
+
+      <rect x="240" y="403" width="180" height="64" rx="6" fill="#2a2510" stroke="#c8a830" stroke-width="1"/>
+      <text x="330" y="424" text-anchor="middle" font-family="monospace" font-size="11" fill="#f0d870" font-weight="bold">JIT Compiler (C1/C2)</text>
+      <text x="330" y="440" text-anchor="middle" font-family="monospace" font-size="10" fill="#b09840">Tiered compilation</text>
+      <text x="330" y="456" text-anchor="middle" font-family="monospace" font-size="10" fill="#b09840">Hot method machine code</text>
+
+      <rect x="440" y="403" width="180" height="64" rx="6" fill="#2a2510" stroke="#c8a830" stroke-width="1"/>
+      <text x="530" y="424" text-anchor="middle" font-family="monospace" font-size="11" fill="#f0d870" font-weight="bold">Garbage Collector</text>
+      <text x="530" y="440" text-anchor="middle" font-family="monospace" font-size="10" fill="#b09840">G1, ZGC, Shenandoah</text>
+      <text x="530" y="456" text-anchor="middle" font-family="monospace" font-size="10" fill="#b09840">Heap reclamation</text>
+
+      <rect x="640" y="403" width="180" height="64" rx="6" fill="#2a2510" stroke="#c8a830" stroke-width="1"/>
+      <text x="730" y="424" text-anchor="middle" font-family="monospace" font-size="11" fill="#f0d870" font-weight="bold">Native Interface (JNI)</text>
+      <text x="730" y="440" text-anchor="middle" font-family="monospace" font-size="10" fill="#b09840">JNI / FFM API</text>
+      <text x="730" y="456" text-anchor="middle" font-family="monospace" font-size="10" fill="#b09840">Native Libraries (.so/.dll)</text>
+
+      <!-- Bottom OS layer -->
+      <rect x="20" y="498" width="820" height="40" rx="8" fill="#0d0d0d" stroke="#404040" stroke-width="1"/>
+      <text x="430" y="523" text-anchor="middle" font-family="monospace" font-size="12" fill="#606060">Host Operating System  |  Native CPU  |  Native Memory</text>
+    </svg>
+    <p style="text-align:center;font-size:12px;color:#888;margin-top:8px;">Figure 1: HotSpot JVM Architecture — all major subsystems and their relationships</p>
+  </div>
+
+  <div class="topic-grid">
+    <div class="topic-card">
+      <h4>ClassLoader Subsystem</h4>
+      <p>Responsible for loading <code>.class</code> files from disk/network into the JVM's <strong>Method Area</strong> (Metaspace in Java 8+). Performs three phases: <em>Loading</em> (binary data), <em>Linking</em> (verify + prepare + resolve), and <em>Initialization</em> (static initializers).</p>
+    </div>
+    <div class="topic-card">
+      <h4>Runtime Data Areas</h4>
+      <p>Six distinct memory regions: <strong>Heap</strong> (objects), <strong>Method Area/Metaspace</strong> (class metadata), <strong>JVM Stack</strong> (per-thread frames), <strong>PC Register</strong>, <strong>Native Method Stack</strong>, and <strong>Code Cache</strong> (compiled JIT code). Only Heap and Metaspace are shared across threads.</p>
+    </div>
+    <div class="topic-card">
+      <h4>Execution Engine</h4>
+      <p>Combines an <strong>Interpreter</strong> for fast startup, a <strong>JIT Compiler</strong> (C1 client + C2 server) for peak throughput via tiered compilation, and a <strong>Garbage Collector</strong> for automated memory management. The GC and JIT are deeply intertwined — GC safepoints affect JIT-compiled code.</p>
+    </div>
+    <div class="topic-card">
+      <h4>Native Method Interface</h4>
+      <p><strong>JNI</strong> enables Java to call native C/C++ code. Java 22+ introduces the <strong>Foreign Function &amp; Memory (FFM) API</strong> as a safer, zero-copy alternative. JNI calls cross a significant boundary — incorrect use causes segfaults, memory leaks in off-heap space, and GC-invisible allocations.</p>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════
+       SECTION 2: MEMORY MODEL
+  ════════════════════════════════════════════════════════════════════ -->
+  <h3>2. JVM Memory Architecture</h3>
+  <p>JVM memory is <em>not</em> a single contiguous block. It is composed of multiple distinct regions with different allocation strategies, GC behaviors, and sizing parameters. Mastery of these regions is essential for diagnosing <code>OutOfMemoryError</code>, high GC overhead, and native memory leaks.</p>
+
+  <!-- Heap Layout SVG -->
+  <div class="diagram-container">
+    <svg viewBox="0 0 860 440" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:860px;display:block;margin:0 auto;">
+      <defs>
+        <linearGradient id="edenG" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#1a5c3a"/>
+          <stop offset="100%" stop-color="#0d3322"/>
+        </linearGradient>
+        <linearGradient id="survivorG" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#3a5c1a"/>
+          <stop offset="100%" stop-color="#1e3310"/>
+        </linearGradient>
+        <linearGradient id="oldGenG" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#4a3a1a"/>
+          <stop offset="100%" stop-color="#2a1e0a"/>
+        </linearGradient>
+        <linearGradient id="metaG" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#3d1a6e"/>
+          <stop offset="100%" stop-color="#200d3c"/>
+        </linearGradient>
+        <linearGradient id="codecG" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#1a3a5c"/>
+          <stop offset="100%" stop-color="#0d1e33"/>
+        </linearGradient>
+        <marker id="arr2" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#7ec8e3"/>
+        </marker>
+        <marker id="arr3" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#f0a030"/>
+        </marker>
+      </defs>
+
+      <rect width="860" height="440" rx="12" fill="#0a0a1a"/>
+      <text x="430" y="28" text-anchor="middle" font-family="monospace" font-size="14" font-weight="bold" fill="#7ec8e3">JVM Memory Layout — Runtime View</text>
+
+      <!-- HEAP label -->
+      <rect x="20" y="45" width="580" height="220" rx="8" fill="#071510" stroke="#4d9e7e" stroke-width="2"/>
+      <text x="310" y="64" text-anchor="middle" font-family="monospace" font-size="12" fill="#4d9e7e" font-weight="bold">HEAP  (-Xms / -Xmx)</text>
+
+      <!-- Young Gen -->
+      <rect x="35" y="72" width="340" height="175" rx="6" fill="#071510" stroke="#4d9e7e" stroke-width="1.5" stroke-dasharray="4"/>
+      <text x="205" y="90" text-anchor="middle" font-family="monospace" font-size="11" fill="#a0e0b0" font-weight="bold">Young Generation  (-Xmn / -XX:NewRatio)</text>
+
+      <!-- Eden -->
+      <rect x="50" y="98" width="200" height="130" rx="5" fill="url(#edenG)" stroke="#4d9e7e" stroke-width="1"/>
+      <text x="150" y="120" text-anchor="middle" font-family="monospace" font-size="12" fill="#80e0a0" font-weight="bold">Eden Space</text>
+      <text x="150" y="138" text-anchor="middle" font-family="monospace" font-size="10" fill="#60b080">~80% of Young Gen</text>
+      <text x="150" y="154" text-anchor="middle" font-family="monospace" font-size="10" fill="#60b080">new Object() lands here</text>
+      <text x="150" y="170" text-anchor="middle" font-family="monospace" font-size="10" fill="#60b080">TLAB allocation</text>
+      <text x="150" y="186" text-anchor="middle" font-family="monospace" font-size="10" fill="#60b080">(Thread Local Alloc Buf)</text>
+      <text x="150" y="208" text-anchor="middle" font-family="monospace" font-size="9" fill="#40a060">-XX:SurvivorRatio=8</text>
+
+      <!-- S0 -->
+      <rect x="262" y="98" width="55" height="130" rx="5" fill="url(#survivorG)" stroke="#6dc88a" stroke-width="1"/>
+      <text x="289" y="120" text-anchor="middle" font-family="monospace" font-size="10" fill="#a0d090" font-weight="bold">S0</text>
+      <text x="289" y="136" text-anchor="middle" font-family="monospace" font-size="9" fill="#80b070">~10%</text>
+      <text x="289" y="152" text-anchor="middle" font-family="monospace" font-size="9" fill="#80b070">From</text>
+      <text x="289" y="166" text-anchor="middle" font-family="monospace" font-size="9" fill="#80b070">Space</text>
+      <text x="289" y="182" text-anchor="middle" font-family="monospace" font-size="9" fill="#80b070">age++</text>
+      <text x="289" y="200" text-anchor="middle" font-family="monospace" font-size="9" fill="#80b070">on each</text>
+      <text x="289" y="214" text-anchor="middle" font-family="monospace" font-size="9" fill="#80b070">minor GC</text>
+
+      <!-- S1 -->
+      <rect x="325" y="98" width="55" height="130" rx="5" fill="url(#survivorG)" stroke="#6dc88a" stroke-width="1"/>
+      <text x="352" y="120" text-anchor="middle" font-family="monospace" font-size="10" fill="#a0d090" font-weight="bold">S1</text>
+      <text x="352" y="136" text-anchor="middle" font-family="monospace" font-size="9" fill="#80b070">~10%</text>
+      <text x="352" y="152" text-anchor="middle" font-family="monospace" font-size="9" fill="#80b070">To</text>
+      <text x="352" y="166" text-anchor="middle" font-family="monospace" font-size="9" fill="#80b070">Space</text>
+      <text x="352" y="182" text-anchor="middle" font-family="monospace" font-size="9" fill="#80b070">always</text>
+      <text x="352" y="196" text-anchor="middle" font-family="monospace" font-size="9" fill="#80b070">empty</text>
+      <text x="352" y="210" text-anchor="middle" font-family="monospace" font-size="9" fill="#80b070">after GC</text>
+
+      <!-- Old Gen -->
+      <rect x="390" y="72" width="195" height="175" rx="6" fill="url(#oldGenG)" stroke="#d4903a" stroke-width="1.5"/>
+      <text x="487" y="92" text-anchor="middle" font-family="monospace" font-size="11" fill="#f0c080" font-weight="bold">Old Generation</text>
+      <text x="487" y="108" text-anchor="middle" font-family="monospace" font-size="10" fill="#c09050">(Tenured Space)</text>
+      <text x="487" y="126" text-anchor="middle" font-family="monospace" font-size="10" fill="#c09050">Objects that survive</text>
+      <text x="487" y="142" text-anchor="middle" font-family="monospace" font-size="10" fill="#c09050">MaxTenuringThreshold</text>
+      <text x="487" y="158" text-anchor="middle" font-family="monospace" font-size="10" fill="#c09050">minor GCs (default 15)</text>
+      <text x="487" y="176" text-anchor="middle" font-family="monospace" font-size="10" fill="#c09050">Major/Full GC triggered</text>
+      <text x="487" y="192" text-anchor="middle" font-family="monospace" font-size="10" fill="#c09050">when full → STW pause</text>
+      <text x="487" y="214" text-anchor="middle" font-family="monospace" font-size="9" fill="#a07030">-XX:MaxTenuringThreshold</text>
+      <text x="487" y="228" text-anchor="middle" font-family="monospace" font-size="9" fill="#a07030">-XX:OldSize</text>
+
+      <!-- Promotion arrow -->
+      <line x1="385" y1="163" x2="393" y2="163" stroke="#f0a030" stroke-width="2" marker-end="url(#arr3)"/>
+      <text x="385" y="155" text-anchor="middle" font-family="monospace" font-size="9" fill="#f0a030">promote</text>
+
+      <!-- Minor GC arrows between Eden and Survivors -->
+      <path d="M 150 228 Q 150 248 289 248 Q 352 248 352 228" stroke="#7ec8e3" stroke-width="1.5" fill="none" marker-end="url(#arr2)"/>
+      <text x="245" y="262" text-anchor="middle" font-family="monospace" font-size="9" fill="#7ec8e3">Minor GC (copy collection)</text>
+
+      <!-- METASPACE -->
+      <rect x="620" y="45" width="220" height="130" rx="8" fill="url(#metaG)" stroke="#9d70d4" stroke-width="2"/>
+      <text x="730" y="66" text-anchor="middle" font-family="monospace" font-size="12" fill="#d0a0f0" font-weight="bold">Metaspace</text>
+      <text x="730" y="84" text-anchor="middle" font-family="monospace" font-size="10" fill="#b080d0">(Native Memory — no Xmx)</text>
+      <text x="730" y="102" text-anchor="middle" font-family="monospace" font-size="10" fill="#a070c0">Class metadata (klass ptr)</text>
+      <text x="730" y="118" text-anchor="middle" font-family="monospace" font-size="10" fill="#a070c0">Method bytecode + const pool</text>
+      <text x="730" y="134" text-anchor="middle" font-family="monospace" font-size="10" fill="#a070c0">Annotations, generics info</text>
+      <text x="730" y="152" text-anchor="middle" font-family="monospace" font-size="9" fill="#8060a0">-XX:MaxMetaspaceSize</text>
+      <text x="730" y="166" text-anchor="middle" font-family="monospace" font-size="9" fill="#8060a0">-XX:MetaspaceSize (initial)</text>
+
+      <!-- CODE CACHE -->
+      <rect x="620" y="190" width="220" height="110" rx="8" fill="url(#codecG)" stroke="#4fa3d1" stroke-width="2"/>
+      <text x="730" y="210" text-anchor="middle" font-family="monospace" font-size="12" fill="#aad4f5" font-weight="bold">Code Cache</text>
+      <text x="730" y="228" text-anchor="middle" font-family="monospace" font-size="10" fill="#80b4d5">(Native Memory)</text>
+      <text x="730" y="246" text-anchor="middle" font-family="monospace" font-size="10" fill="#80b4d5">JIT compiled machine code</text>
+      <text x="730" y="262" text-anchor="middle" font-family="monospace" font-size="10" fill="#80b4d5">Non-method / Profiled /</text>
+      <text x="730" y="278" text-anchor="middle" font-family="monospace" font-size="10" fill="#80b4d5">Non-Profiled segments</text>
+      <text x="730" y="294" text-anchor="middle" font-family="monospace" font-size="9" fill="#5090b5">-XX:ReservedCodeCacheSize</text>
+
+      <!-- JVM STACK per thread -->
+      <rect x="20" y="285" width="260" height="100" rx="8" fill="#1a1010" stroke="#d46060" stroke-width="2"/>
+      <text x="150" y="305" text-anchor="middle" font-family="monospace" font-size="12" fill="#f09090" font-weight="bold">JVM Stack (per thread)</text>
+      <text x="150" y="323" text-anchor="middle" font-family="monospace" font-size="10" fill="#c07070">Stack Frames: local vars + operand</text>
+      <text x="150" y="339" text-anchor="middle" font-family="monospace" font-size="10" fill="#c07070">stack + return address</text>
+      <text x="150" y="355" text-anchor="middle" font-family="monospace" font-size="10" fill="#c07070">Default: 512KB–1MB per thread</text>
+      <text x="150" y="371" text-anchor="middle" font-family="monospace" font-size="9" fill="#a05050">-Xss512k   StackOverflowError</text>
+
+      <!-- Direct Memory -->
+      <rect x="300" y="285" width="300" height="100" rx="8" fill="#101020" stroke="#7070c8" stroke-width="2"/>
+      <text x="450" y="305" text-anchor="middle" font-family="monospace" font-size="12" fill="#c0c0f0" font-weight="bold">Direct / Off-Heap Memory</text>
+      <text x="450" y="323" text-anchor="middle" font-family="monospace" font-size="10" fill="#9090c0">ByteBuffer.allocateDirect()</text>
+      <text x="450" y="339" text-anchor="middle" font-family="monospace" font-size="10" fill="#9090c0">Netty PooledByteBuf, NIO channels</text>
+      <text x="450" y="355" text-anchor="middle" font-family="monospace" font-size="10" fill="#9090c0">Not GC-managed — cleaner thread</text>
+      <text x="450" y="371" text-anchor="middle" font-family="monospace" font-size="9" fill="#7070a0">-XX:MaxDirectMemorySize=256m</text>
+
+      <!-- Legend -->
+      <rect x="20" y="400" width="820" height="30" rx="6" fill="#111122" stroke="#333355" stroke-width="1"/>
+      <rect x="35" y="411" width="12" height="10" fill="#4d9e7e"/>
+      <text x="52" y="421" font-family="monospace" font-size="10" fill="#888">Heap (GC managed)</text>
+      <rect x="170" y="411" width="12" height="10" fill="#9d70d4"/>
+      <text x="187" y="421" font-family="monospace" font-size="10" fill="#888">Native memory</text>
+      <rect x="290" y="411" width="12" height="10" fill="#d46060"/>
+      <text x="307" y="421" font-family="monospace" font-size="10" fill="#888">Per-thread</text>
+      <rect x="390" y="411" width="12" height="10" fill="#7070c8"/>
+      <text x="407" y="421" font-family="monospace" font-size="10" fill="#888">Direct/off-heap</text>
+      <text x="550" y="421" font-family="monospace" font-size="10" fill="#555">OOM variants: java.lang.OutOfMemoryError: Java heap space | GC overhead limit | Metaspace | Direct buffer memory</text>
+    </svg>
+    <p style="text-align:center;font-size:12px;color:#888;margin-top:8px;">Figure 2: JVM Memory Layout — all regions, sizing flags, and allocation paths</p>
+  </div>
+
+  <h4>2.1 Heap — Young Generation</h4>
+  <p>
+    The Young Generation implements <strong>generational hypothesis</strong>: most objects die young. It is divided into three spaces:
+  </p>
+  <ul>
+    <li><strong>Eden Space</strong>: All new object allocations land here (except humongous objects). Allocation uses <em>Thread Local Allocation Buffers (TLABs)</em> — each thread owns a private slice of Eden, enabling lock-free bump-pointer allocation. TLAB overflow triggers a slow-path allocation or a minor GC.</li>
+    <li><strong>Survivor Spaces (S0/S1)</strong>: Objects that survive a minor GC are copied between S0 and S1 alternately. Each copy increments the object's <em>age</em>. When age exceeds <code>-XX:MaxTenuringThreshold</code> (default 15), the object is promoted to Old Gen.</li>
+    <li><strong>Minor GC</strong>: A stop-the-world copy collection of Eden + one Survivor space into the other. Very fast (milliseconds) because it only touches live objects (short-lived objects are simply abandoned). Triggered when Eden fills.</li>
+  </ul>
+
+  <h4>2.2 Heap — Old Generation (Tenured)</h4>
+  <p>Long-lived objects accumulate here. Old Gen collection (Major GC or Full GC) is significantly more expensive — it must traverse the entire live object graph. Full GC with serial/parallel collectors causes multi-second STW pauses, which is why concurrent collectors (G1, ZGC) are essential for latency-sensitive workloads.</p>
+
+  <div class="callout-warning">
+    <strong>Common Mistake:</strong> Setting <code>-Xms</code> much lower than <code>-Xmx</code> causes the JVM to spend CPU on heap expansion during application warmup. In production, always set <code>-Xms == -Xmx</code> to pre-allocate the full heap and eliminate resize pauses. This is standard practice for all latency-sensitive services.
+  </div>
+
+  <h4>2.3 Metaspace (Java 8+ — replaces PermGen)</h4>
+  <p>
+    Prior to Java 8, class metadata was stored in <strong>PermGen</strong> — a fixed-size heap region causing the infamous <code>OutOfMemoryError: PermGen space</code>. Java 8 replaced it with <strong>Metaspace</strong>, which allocates from native memory and grows dynamically (up to <code>-XX:MaxMetaspaceSize</code>, default: unlimited). Metaspace leaks are common in applications that use excessive reflection, Groovy/dynamic proxies, or OSGi bundles that fail to unload ClassLoaders.
+  </p>
+
+  <div class="callout-production">
+    <strong>Production:</strong> Always set <code>-XX:MaxMetaspaceSize=256m</code> (or appropriate limit) in production. An unbounded Metaspace will consume native memory until the OS kills the process — which looks like a random OOM with no heap dump. Monitor with <code>jcmd &lt;pid> VM.metaspace</code> or via JMX <code>java.lang:type=MemoryPool,name=Metaspace</code>.
+  </div>
+
+  <h4>2.4 Code Cache</h4>
+  <p>
+    Stores JIT-compiled native machine code. Segmented since Java 9 into three regions:
+    <strong>Non-method code</strong> (JVM internal stubs), <strong>Profiled code</strong> (C1 compiled, instrumented), and <strong>Non-profiled code</strong> (fully optimized C2 compiled). When the Code Cache fills, the JIT compiler is disabled and the JVM falls back to interpreted mode — causing a catastrophic performance degradation with no obvious error message (look for <code>CodeCache is full</code> in logs).
+  </p>
+
+  <div class="code-block">
+    <span class="tag">JVM Flags — Memory Sizing</span>
+    <pre>
+# Heap sizing — always set Xms=Xmx in production
+-Xms4g -Xmx4g
+
+# Young generation size (alternative: -XX:NewRatio=2 → Old:Young = 2:1)
+-XX:NewSize=1g -XX:MaxNewSize=1g
+
+# Survivor ratio: Eden : Survivor = ratio : 1 (default 8)
+-XX:SurvivorRatio=8
+
+# Object tenuring threshold (GC cycles before promotion)
+-XX:MaxTenuringThreshold=15
+
+# Metaspace
+-XX:MetaspaceSize=128m -XX:MaxMetaspaceSize=256m
+
+# Code cache
+-XX:ReservedCodeCacheSize=256m
+-XX:InitialCodeCacheSize=64m
+
+# Direct memory (Netty/NIO)
+-XX:MaxDirectMemorySize=512m
+
+# Stack size per thread (reduce for high thread count)
+-Xss256k
+
+# Print JVM memory flags at startup
+-XX:+PrintFlagsFinal | grep -i memory
+    </pre>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════
+       SECTION 3: GARBAGE COLLECTION
+  ════════════════════════════════════════════════════════════════════ -->
+  <h3>3. Garbage Collection — Algorithms, Tuning &amp; Production</h3>
+
+  <p>GC is the most operationally impactful JVM subsystem. Wrong GC choice or misconfiguration causes latency spikes, throughput collapse, and production incidents. Every senior engineer must understand the trade-offs between pause time, throughput, and CPU overhead across the GC algorithm landscape.</p>
+
+  <!-- GC Generational Flow SVG -->
+  <div class="diagram-container">
+    <svg viewBox="0 0 860 380" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:860px;display:block;margin:0 auto;">
+      <defs>
+        <marker id="garr" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#7ec8e3"/>
+        </marker>
+        <marker id="garr2" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#f0a030"/>
+        </marker>
+        <marker id="garr3" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#e05050"/>
+        </marker>
+      </defs>
+      <rect width="860" height="380" rx="12" fill="#0a0a1a"/>
+      <text x="430" y="28" text-anchor="middle" font-family="monospace" font-size="14" font-weight="bold" fill="#7ec8e3">Generational GC Collection Flow</text>
+
+      <!-- Step 1: new Object() -->
+      <rect x="30" y="50" width="140" height="55" rx="8" fill="#1a2a1a" stroke="#4d9e7e" stroke-width="2"/>
+      <text x="100" y="73" text-anchor="middle" font-family="monospace" font-size="11" fill="#80e0a0" font-weight="bold">new Object()</text>
+      <text x="100" y="90" text-anchor="middle" font-family="monospace" font-size="10" fill="#60b080">TLAB alloc</text>
+
+      <line x1="170" y1="77" x2="205" y2="77" stroke="#7ec8e3" stroke-width="2" marker-end="url(#garr)"/>
+
+      <!-- Eden -->
+      <rect x="205" y="50" width="160" height="55" rx="8" fill="#0d3322" stroke="#4d9e7e" stroke-width="2"/>
+      <text x="285" y="73" text-anchor="middle" font-family="monospace" font-size="12" fill="#80e0a0" font-weight="bold">Eden Space</text>
+      <text x="285" y="90" text-anchor="middle" font-family="monospace" font-size="10" fill="#60b080">fills up...</text>
+
+      <!-- Eden full arrow down -->
+      <line x1="285" y1="105" x2="285" y2="140" stroke="#e05050" stroke-width="2" marker-end="url(#garr3)"/>
+      <text x="310" y="127" font-family="monospace" font-size="10" fill="#e05050">Eden full</text>
+
+      <!-- Minor GC box -->
+      <rect x="190" y="140" width="190" height="60" rx="8" fill="#2a1010" stroke="#e05050" stroke-width="2"/>
+      <text x="285" y="163" text-anchor="middle" font-family="monospace" font-size="11" fill="#f09090" font-weight="bold">Minor GC (STW)</text>
+      <text x="285" y="180" text-anchor="middle" font-family="monospace" font-size="10" fill="#c07070">Copy live objects</text>
+      <text x="285" y="193" text-anchor="middle" font-family="monospace" font-size="9" fill="#c07070">~1-10ms typical</text>
+
+      <!-- Dead objects go to /dev/null -->
+      <line x1="190" y1="170" x2="100" y2="170" stroke="#555" stroke-width="2" marker-end="url(#garr)"/>
+      <rect x="30" y="150" width="70" height="40" rx="6" fill="#111" stroke="#444" stroke-width="1"/>
+      <text x="65" y="167" text-anchor="middle" font-family="monospace" font-size="10" fill="#666">dead</text>
+      <text x="65" y="182" text-anchor="middle" font-family="monospace" font-size="10" fill="#666">reclaimed</text>
+
+      <!-- Survivor arrow -->
+      <line x1="380" y1="170" x2="430" y2="170" stroke="#7ec8e3" stroke-width="2" marker-end="url(#garr)"/>
+      <text x="402" y="162" text-anchor="middle" font-family="monospace" font-size="9" fill="#7ec8e3">survived</text>
+
+      <!-- Survivor space -->
+      <rect x="430" y="140" width="140" height="60" rx="8" fill="#1a2a0a" stroke="#6dc88a" stroke-width="2"/>
+      <text x="500" y="163" text-anchor="middle" font-family="monospace" font-size="11" fill="#a0d090" font-weight="bold">Survivor S0/S1</text>
+      <text x="500" y="180" text-anchor="middle" font-family="monospace" font-size="10" fill="#80b070">age counter++</text>
+      <text x="500" y="193" text-anchor="middle" font-family="monospace" font-size="9" fill="#80b070">flip on each GC</text>
+
+      <!-- Age threshold arrow -->
+      <line x1="570" y1="170" x2="620" y2="170" stroke="#f0a030" stroke-width="2" marker-end="url(#garr2)"/>
+      <text x="593" y="162" text-anchor="middle" font-family="monospace" font-size="9" fill="#f0a030">age≥15</text>
+
+      <!-- Old Gen -->
+      <rect x="620" y="140" width="200" height="60" rx="8" fill="#2a1a05" stroke="#d4903a" stroke-width="2"/>
+      <text x="720" y="163" text-anchor="middle" font-family="monospace" font-size="11" fill="#f0c080" font-weight="bold">Old Generation</text>
+      <text x="720" y="180" text-anchor="middle" font-family="monospace" font-size="10" fill="#c09050">tenured objects</text>
+      <text x="720" y="193" text-anchor="middle" font-family="monospace" font-size="9" fill="#c09050">long-lived / large</text>
+
+      <!-- Old Gen full -->
+      <line x1="720" y1="200" x2="720" y2="240" stroke="#e05050" stroke-width="2" marker-end="url(#garr3)"/>
+      <text x="735" y="225" font-family="monospace" font-size="10" fill="#e05050">Old full</text>
+
+      <!-- Major GC -->
+      <rect x="590" y="240" width="260" height="70" rx="8" fill="#2a0a0a" stroke="#e05050" stroke-width="2"/>
+      <text x="720" y="262" text-anchor="middle" font-family="monospace" font-size="11" fill="#f09090" font-weight="bold">Major / Full GC (STW)</text>
+      <text x="720" y="278" text-anchor="middle" font-family="monospace" font-size="10" fill="#c07070">Mark all live objects in Old Gen</text>
+      <text x="720" y="294" text-anchor="middle" font-family="monospace" font-size="9" fill="#c07070">Compact (Serial/Parallel) or Concurrent (G1/ZGC)</text>
+
+      <!-- GC algorithms row -->
+      <rect x="30" y="330" width="800" height="35" rx="6" fill="#111122" stroke="#333355" stroke-width="1"/>
+      <text x="430" y="342" text-anchor="middle" font-family="monospace" font-size="10" fill="#7070b0" font-weight="bold">GC Algorithm determines HOW Old Gen is collected:</text>
+      <text x="430" y="358" text-anchor="middle" font-family="monospace" font-size="10" fill="#606090">Serial (1 thread) → Parallel (multi-thread STW) → G1GC (concurrent regions) → ZGC/Shenandoah (&lt;1ms pause)</text>
+
+      <!-- Premature promotion note -->
+      <rect x="30" y="240" width="260" height="75" rx="8" fill="#1a1a0a" stroke="#c8a830" stroke-width="1" stroke-dasharray="4"/>
+      <text x="160" y="262" text-anchor="middle" font-family="monospace" font-size="10" fill="#f0d870" font-weight="bold">⚠ Premature Promotion</text>
+      <text x="160" y="278" text-anchor="middle" font-family="monospace" font-size="10" fill="#b09840">Survivor too small → objects</text>
+      <text x="160" y="294" text-anchor="middle" font-family="monospace" font-size="10" fill="#b09840">promoted too early → Old Gen</text>
+      <text x="160" y="308" text-anchor="middle" font-family="monospace" font-size="10" fill="#b09840">fills fast → frequent Major GC</text>
+    </svg>
+    <p style="text-align:center;font-size:12px;color:#888;margin-top:8px;">Figure 3: Generational GC collection flow — allocation to promotion to Major GC trigger</p>
+  </div>
+
+  <h4>3.1 GC Algorithm Reference</h4>
+
+  <table class="comparison-table">
+    <thead>
+      <tr>
+        <th>Collector</th>
+        <th>Algorithm</th>
+        <th>STW Pause</th>
+        <th>Throughput</th>
+        <th>Heap Size</th>
+        <th>CPU Overhead</th>
+        <th>Best Use Case</th>
+        <th>Enable Flag</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Serial GC</strong></td>
+        <td>Mark-Copy (Young), Mark-Compact (Old). Single thread.</td>
+        <td style="color:#e05050">High (100ms–seconds)</td>
+        <td style="color:#e05050">Low</td>
+        <td>&lt;100MB</td>
+        <td style="color:#80e0a0">Minimal</td>
+        <td>CLI tools, embedded, single-core</td>
+        <td><code>-XX:+UseSerialGC</code></td>
+      </tr>
+      <tr>
+        <td><strong>Parallel GC</strong></td>
+        <td>Mark-Copy (Young), Mark-Compact (Old). Multi-threaded STW.</td>
+        <td style="color:#f0a030">Medium (50–500ms)</td>
+        <td style="color:#80e0a0">Very High</td>
+        <td>&lt;4GB</td>
+        <td style="color:#80e0a0">Low</td>
+        <td>Batch processing, throughput-first</td>
+        <td><code>-XX:+UseParallelGC</code></td>
+      </tr>
+      <tr>
+        <td><strong>CMS</strong> (deprecated)</td>
+        <td>Concurrent Mark-Sweep for Old Gen. No compaction → fragmentation.</td>
+        <td style="color:#80e0a0">Low (initial-mark + remark only)</td>
+        <td style="color:#f0a030">Medium</td>
+        <td>4–32GB</td>
+        <td style="color:#f0a030">25–30%</td>
+        <td>Legacy low-latency (removed Java 15)</td>
+        <td><code>-XX:+UseConcMarkSweepGC</code></td>
+      </tr>
+      <tr>
+        <td><strong>G1GC</strong></td>
+        <td>Region-based, mostly concurrent, evacuation-based. Predictable pause target.</td>
+        <td style="color:#80e0a0">Low (default 200ms target)</td>
+        <td style="color:#80e0a0">High</td>
+        <td>4GB–64GB+</td>
+        <td style="color:#f0a030">15–20%</td>
+        <td>General purpose, Java 9+ default</td>
+        <td><code>-XX:+UseG1GC</code></td>
+      </tr>
+      <tr>
+        <td><strong>ZGC</strong></td>
+        <td>Concurrent, load barriers, colored pointers. Sub-millisecond pauses regardless of heap.</td>
+        <td style="color:#7ec8e3">&lt;1ms (scales to TB heaps)</td>
+        <td style="color:#f0a030">Medium-High</td>
+        <td>8MB–16TB</td>
+        <td style="color:#f0a030">10–20%</td>
+        <td>Ultra-low latency, large heaps, Java 15+ production</td>
+        <td><code>-XX:+UseZGC</code></td>
+      </tr>
+      <tr>
+        <td><strong>Shenandoah</strong></td>
+        <td>Concurrent evacuation with Brooks pointers. Ultra-low pause.</td>
+        <td style="color:#7ec8e3">&lt;10ms (region-size dependent)</td>
+        <td style="color:#f0a030">Medium</td>
+        <td>100MB–1TB</td>
+        <td style="color:#f0a030">15–20%</td>
+        <td>Red Hat environments, latency-sensitive (OpenJDK 12+)</td>
+        <td><code>-XX:+UseShenandoahGC</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h4>3.2 G1GC Deep Dive</h4>
+  <p>G1GC (Garbage First GC) is the default collector since Java 9. Its key innovation is treating the heap as a uniform set of equal-sized <strong>regions</strong> (1MB–32MB each), rather than fixed Young/Old areas. This enables incremental, predictable collection.</p>
+
+  <!-- G1GC Region Layout SVG -->
+  <div class="diagram-container">
+    <svg viewBox="0 0 860 340" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:860px;display:block;margin:0 auto;">
+      <defs>
+        <marker id="g1arr" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#7ec8e3"/>
+        </marker>
+      </defs>
+      <rect width="860" height="340" rx="12" fill="#0a0a1a"/>
+      <text x="430" y="26" text-anchor="middle" font-family="monospace" font-size="14" font-weight="bold" fill="#7ec8e3">G1GC Heap Region Layout</text>
+
+      <!-- Grid of regions -->
+      <!-- Row 1 -->
+      <rect x="30" y="45" width="70" height="55" rx="4" fill="#0d3322" stroke="#4d9e7e" stroke-width="1.5"/>
+      <text x="65" y="72" text-anchor="middle" font-family="monospace" font-size="11" fill="#80e0a0" font-weight="bold">E</text>
+      <text x="65" y="88" text-anchor="middle" font-family="monospace" font-size="9" fill="#60b080">Eden</text>
+
+      <rect x="110" y="45" width="70" height="55" rx="4" fill="#0d3322" stroke="#4d9e7e" stroke-width="1.5"/>
+      <text x="145" y="72" text-anchor="middle" font-family="monospace" font-size="11" fill="#80e0a0" font-weight="bold">E</text>
+      <text x="145" y="88" text-anchor="middle" font-family="monospace" font-size="9" fill="#60b080">Eden</text>
+
+      <rect x="190" y="45" width="70" height="55" rx="4" fill="#2a1a05" stroke="#d4903a" stroke-width="1.5"/>
+      <text x="225" y="72" text-anchor="middle" font-family="monospace" font-size="11" fill="#f0c080" font-weight="bold">O</text>
+      <text x="225" y="88" text-anchor="middle" font-family="monospace" font-size="9" fill="#c09050">Old</text>
+
+      <rect x="270" y="45" width="70" height="55" rx="4" fill="#1a2a0a" stroke="#6dc88a" stroke-width="1.5"/>
+      <text x="305" y="72" text-anchor="middle" font-family="monospace" font-size="11" fill="#a0d090" font-weight="bold">S</text>
+      <text x="305" y="88" text-anchor="middle" font-family="monospace" font-size="9" fill="#80b070">Survivor</text>
+
+      <rect x="350" y="45" width="70" height="55" rx="4" fill="#0a0a1a" stroke="#404060" stroke-width="1.5"/>
+      <text x="385" y="72" text-anchor="middle" font-family="monospace" font-size="11" fill="#505070" font-weight="bold">F</text>
+      <text x="385" y="88" text-anchor="middle" font-family="monospace" font-size="9" fill="#404060">Free</text>
+
+      <rect x="430" y="45" width="70" height="55" rx="4" fill="#2a1a05" stroke="#d4903a" stroke-width="1.5"/>
+      <text x="465" y="72" text-anchor="middle" font-family="monospace" font-size="11" fill="#f0c080" font-weight="bold">O</text>
+      <text x="465" y="88" text-anchor="middle" font-family="monospace" font-size="9" fill="#c09050">Old</text>
+
+      <rect x="510" y="45" width="70" height="55" rx="4" fill="#2a1a05" stroke="#d4903a" stroke-width="1.5"/>
+      <text x="545" y="72" text-anchor="middle" font-family="monospace" font-size="11" fill="#f0c080" font-weight="bold">O</text>
+      <text x="545" y="88" text-anchor="middle" font-family="monospace" font-size="9" fill="#c09050">Old</text>
+
+      <rect x="590" y="45" width="70" height="55" rx="4" fill="#0a0a1a" stroke="#404060" stroke-width="1.5"/>
+      <text x="625" y="72" text-anchor="middle" font-family="monospace" font-size="11" fill="#505070" font-weight="bold">F</text>
+      <text x="625" y="88" text-anchor="middle" font-family="monospace" font-size="9" fill="#404060">Free</text>
+
+      <rect x="670" y="45" width="70" height="55" rx="4" fill="#3d1a6e" stroke="#9d70d4" stroke-width="2"/>
+      <text x="705" y="68" text-anchor="middle" font-family="monospace" font-size="10" fill="#d0a0f0" font-weight="bold">H</text>
+      <text x="705" y="82" text-anchor="middle" font-family="monospace" font-size="9" fill="#a070c8">Humongous</text>
+      <text x="705" y="94" text-anchor="middle" font-family="monospace" font-size="8" fill="#a070c8">>50% region</text>
+
+      <rect x="750" y="45" width="80" height="55" rx="4" fill="#3d1a6e" stroke="#9d70d4" stroke-width="2" stroke-dasharray="4"/>
+      <text x="790" y="68" text-anchor="middle" font-family="monospace" font-size="10" fill="#d0a0f0" font-weight="bold">H cont.</text>
+      <text x="790" y="82" text-anchor="middle" font-family="monospace" font-size="9" fill="#a070c8">contiguous</text>
+      <text x="790" y="96" text-anchor="middle" font-family="monospace" font-size="9" fill="#a070c8">regions</text>
+
+      <!-- Row 2 -->
+      <rect x="30" y="115" width="70" height="55" rx="4" fill="#0a0a1a" stroke="#404060" stroke-width="1.5"/>
+      <text x="65" y="142" text-anchor="middle" font-family="monospace" font-size="11" fill="#505070" font-weight="bold">F</text>
+      <text x="65" y="158" text-anchor="middle" font-family="monospace" font-size="9" fill="#404060">Free</text>
+
+      <rect x="110" y="115" width="70" height="55" rx="4" fill="#2a1a05" stroke="#d4903a" stroke-width="1.5"/>
+      <text x="145" y="142" text-anchor="middle" font-family="monospace" font-size="11" fill="#f0c080" font-weight="bold">O</text>
+      <text x="145" y="158" text-anchor="middle" font-family="monospace" font-size="9" fill="#c09050">Old</text>
+
+      <rect x="190" y="115" width="70" height="55" rx="4" fill="#0d3322" stroke="#4d9e7e" stroke-width="1.5"/>
+      <text x="225" y="142" text-anchor="middle" font-family="monospace" font-size="11" fill="#80e0a0" font-weight="bold">E</text>
+      <text x="225" y="158" text-anchor="middle" font-family="monospace" font-size="9" fill="#60b080">Eden</text>
+
+      <rect x="270" y="115" width="70" height="55" rx="4" fill="#0a0a1a" stroke="#404060" stroke-width="1.5"/>
+      <text x="305" y="142" text-anchor="middle" font-family="monospace" font-size="11" fill="#505070" font-weight="bold">F</text>
+      <text x="305" y="158" text-anchor="middle" font-family="monospace" font-size="9" fill="#404060">Free</text>
+
+      <rect x="350" y="115" width="70" height="55" rx="4" fill="#2a1a05" stroke="#d4903a" stroke-width="1.5"/>
+      <text x="385" y="142" text-anchor="middle" font-family="monospace" font-size="11" fill="#f0c080" font-weight="bold">O</text>
+      <text x="385" y="158" text-anchor="middle" font-family="monospace" font-size="9" fill="#c09050">Old</text>
+
+      <rect x="430" y="115" width="70" height="55" rx="4" fill="#0d3322" stroke="#4d9e7e" stroke-width="1.5"/>
+      <text x="465" y="142" text-anchor="middle" font-family="monospace" font-size="11" fill="#80e0a0" font-weight="bold">E</text>
+      <text x="465" y="158" text-anchor="middle" font-family="monospace" font-size="9" fill="#60b080">Eden</text>
+
+      <rect x="510" y="115" width="70" height="55" rx="4" fill="#1a2a0a" stroke="#6dc88a" stroke-width="1.5"/>
+      <text x="545" y="142" text-anchor="middle" font-family="monospace" font-size="11" fill="#a0d090" font-weight="bold">S</text>
+      <text x="545" y="158" text-anchor="middle" font-family="monospace" font-size="9" fill="#80b070">Survivor</text>
+
+      <rect x="590" y="115" width="70" height="55" rx="4" fill="#2a1a05" stroke="#d4903a" stroke-width="1.5"/>
+      <text x="625" y="142" text-anchor="middle" font-family="monospace" font-size="11" fill="#f0c080" font-weight="bold">O</text>
+      <text x="625" y="158" text-anchor="middle" font-family="monospace" font-size="9" fill="#c09050">Old</text>
+
+      <rect x="670" y="115" width="70" height="55" rx="4" fill="#0a0a1a" stroke="#404060" stroke-width="1.5"/>
+      <text x="705" y="142" text-anchor="middle" font-family="monospace" font-size="11" fill="#505070" font-weight="bold">F</text>
+      <text x="705" y="158" text-anchor="middle" font-family="monospace" font-size="9" fill="#404060">Free</text>
+
+      <rect x="750" y="115" width="80" height="55" rx="4" fill="#2a1a05" stroke="#d4903a" stroke-width="1.5"/>
+      <text x="790" y="142" text-anchor="middle" font-family="monospace" font-size="11" fill="#f0c080" font-weight="bold">O</text>
+      <text x="790" y="158" text-anchor="middle" font-family="monospace" font-size="9" fill="#c09050">Old</text>
+
+      <!-- G1GC Phase labels -->
+      <rect x="30" y="188" width="820" height="130" rx="8" fill="#0d0d1a" stroke="#333355" stroke-width="1"/>
+      <text x="430" y="206" text-anchor="middle" font-family="monospace" font-size="12" fill="#aad4f5" font-weight="bold">G1GC Collection Cycle Phases</text>
+
+      <!-- Phase boxes -->
+      <rect x="45" y="215" width="140" height="90" rx="6" fill="#1a2a1a" stroke="#4d9e7e" stroke-width="1"/>
+      <text x="115" y="232" text-anchor="middle" font-family="monospace" font-size="10" fill="#80e0a0" font-weight="bold">Young-only Phase</text>
+      <text x="115" y="248" text-anchor="middle" font-family="monospace" font-size="9" fill="#60b080">Concurrent marking</text>
+      <text x="115" y="262" text-anchor="middle" font-family="monospace" font-size="9" fill="#60b080">triggered at</text>
+      <text x="115" y="276" text-anchor="middle" font-family="monospace" font-size="9" fill="#60b080">InitiatingHeapOccupancy</text>
+      <text x="115" y="292" text-anchor="middle" font-family="monospace" font-size="9" fill="#60b080">Pct (default 45%)</text>
+
+      <line x1="185" y1="260" x2="215" y2="260" stroke="#7ec8e3" stroke-width="2" marker-end="url(#g1arr)"/>
+
+      <rect x="215" y="215" width="140" height="90" rx="6" fill="#1a1a2a" stroke="#4fa3d1" stroke-width="1"/>
+      <text x="285" y="232" text-anchor="middle" font-family="monospace" font-size="10" fill="#aad4f5" font-weight="bold">Concurrent Marking</text>
+      <text x="285" y="248" text-anchor="middle" font-family="monospace" font-size="9" fill="#80a4c5">Initial Mark (STW)</text>
+      <text x="285" y="262" text-anchor="middle" font-family="monospace" font-size="9" fill="#80a4c5">Concurrent Mark</text>
+      <text x="285" y="276" text-anchor="middle" font-family="monospace" font-size="9" fill="#80a4c5">Remark (STW)</text>
+      <text x="285" y="290" text-anchor="middle" font-family="monospace" font-size="9" fill="#80a4c5">Cleanup (STW)</text>
+
+      <line x1="355" y1="260" x2="385" y2="260" stroke="#7ec8e3" stroke-width="2" marker-end="url(#g1arr)"/>
+
+      <rect x="385" y="215" width="140" height="90" rx="6" fill="#1a1505" stroke="#c8a830" stroke-width="1"/>
+      <text x="455" y="232" text-anchor="middle" font-family="monospace" font-size="10" fill="#f0d870" font-weight="bold">Space Reclamation</text>
+      <text x="455" y="248" text-anchor="middle" font-family="monospace" font-size="9" fill="#b09840">Mixed GC collections</text>
+      <text x="455" y="262" text-anchor="middle" font-family="monospace" font-size="9" fill="#b09840">Young + Old regions</text>
+      <text x="455" y="276" text-anchor="middle" font-family="monospace" font-size="9" fill="#b09840">sorted by liveness</text>
+      <text x="455" y="290" text-anchor="middle" font-family="monospace" font-size="9" fill="#b09840">("Garbage First" ← name)</text>
+
+      <line x1="525" y1="260" x2="555" y2="260" stroke="#7ec8e3" stroke-width="2" marker-end="url(#g1arr)"/>
+
+      <rect x="555" y="215" width="140" height="90" rx="6" fill="#1a0505" stroke="#e05050" stroke-width="1"/>
+      <text x="625" y="232" text-anchor="middle" font-family="monospace" font-size="10" fill="#f09090" font-weight="bold">Full GC (fallback)</text>
+      <text x="625" y="248" text-anchor="middle" font-family="monospace" font-size="9" fill="#c07070">If evacuation fails</text>
+      <text x="625" y="262" text-anchor="middle" font-family="monospace" font-size="9" fill="#c07070">Serial single-thread</text>
+      <text x="625" y="276" text-anchor="middle" font-family="monospace" font-size="9" fill="#c07070">compaction ← avoid!</text>
+      <text x="625" y="290" text-anchor="middle" font-family="monospace" font-size="9" fill="#c07070">seconds of STW</text>
+
+      <rect x="710" y="215" width="125" height="90" rx="6" fill="#111122" stroke="#555577" stroke-width="1"/>
+      <text x="772" y="232" text-anchor="middle" font-family="monospace" font-size="10" fill="#9090c0" font-weight="bold">Key Flags</text>
+      <text x="772" y="248" text-anchor="middle" font-family="monospace" font-size="9" fill="#7070a0">MaxGCPauseMillis</text>
+      <text x="772" y="262" text-anchor="middle" font-family="monospace" font-size="9" fill="#7070a0">G1HeapRegionSize</text>
+      <text x="772" y="276" text-anchor="middle" font-family="monospace" font-size="9" fill="#7070a0">G1NewSizePercent</text>
+      <text x="772" y="290" text-anchor="middle" font-family="monospace" font-size="9" fill="#7070a0">InitiatingHeap</text>
+      <text x="772" y="304" text-anchor="middle" font-family="monospace" font-size="9" fill="#7070a0">OccupancyPercent</text>
+    </svg>
+    <p style="text-align:center;font-size:12px;color:#888;margin-top:8px;">Figure 4: G1GC region layout and collection cycle phases</p>
+  </div>
+
+  <h4>3.3 ZGC — The Ultra-Low-Latency Collector</h4>
+  <p>
+    ZGC achieves sub-millisecond pause times through two key innovations: <strong>Colored Pointers</strong> (metadata embedded in 64-bit pointer bits) and <strong>Load Barriers</strong> (code injected by JIT at every heap reference load). This allows ZGC to perform marking, relocation, and remapping concurrently with application threads, without STW pauses for heap traversal.
+  </p>
+  <ul>
+    <li><strong>Colored Pointers</strong>: 4 bits of a 64-bit pointer store the GC phase state (marked0, marked1, remapped, finalizable). ZGC only requires 4 bits → supports up to 16TB heap theoretically.</li>
+    <li><strong>Load Barrier</strong>: Every object reference load checks the pointer color and performs "slow path" healing if the pointer is stale — updating it atomically. This is the CPU overhead of ZGC vs. G1GC.</li>
+    <li><strong>Generational ZGC</strong> (Java 21+): Adds generational design to ZGC, dramatically improving throughput while maintaining sub-ms pauses. Enable with <code>-XX:+UseZGC -XX:+ZGenerational</code>.</li>
+  </ul>
+
+  <div class="code-block">
+    <span class="tag">GC Tuning Flags — Production Reference</span>
+    <pre>
+# G1GC (default Java 9+, recommended for most services)
+-XX:+UseG1GC
+-XX:MaxGCPauseMillis=100          # Target pause (not guaranteed)
+-XX:G1HeapRegionSize=16m          # 1-32MB, power of 2; larger = fewer regions
+-XX:InitiatingHeapOccupancyPercent=35  # Start concurrent marking earlier (avoid Full GC)
+-XX:G1NewSizePercent=20           # Min Young Gen % of heap
+-XX:G1MaxNewSizePercent=40        # Max Young Gen % of heap
+-XX:G1MixedGCLiveThresholdPercent=65  # Only include Old regions &lt; 65% live
+-XX:G1HeapWastePercent=5          # Stop Mixed GC when &lt;5% reclaimable
+
+# ZGC (Java 15+ production, Java 21+ generational)
+-XX:+UseZGC
+-XX:+ZGenerational                # Java 21+ — use generational ZGC
+-XX:SoftMaxHeapSize=6g            # ZGC tries to stay below this
+-XX:ZCollectionInterval=0         # 0 = only GC when needed (default)
+-XX:ZUncommitDelay=300            # Return unused memory to OS after 300s
+
+# GC Logging (Java 9+ unified logging)
+-Xlog:gc*:file=/var/log/app/gc.log:time,uptime,level,tags:filecount=10,filesize=50m
+-Xlog:gc+heap=debug               # Heap occupancy details
+-Xlog:safepoint                   # Safepoint pause times
+
+# Java 8 GC logging (legacy)
+-XX:+PrintGCDetails
+-XX:+PrintGCDateStamps
+-XX:+PrintTenuringDistribution
+-Xloggc:/var/log/app/gc.log
+-XX:+UseGCLogFileRotation -XX:NumberOfGCLogFiles=10 -XX:GCLogFileSize=50m
+
+# Useful diagnostics
+-XX:+HeapDumpOnOutOfMemoryError
+-XX:HeapDumpPath=/var/dumps/heapdump.hprof
+-XX:OnOutOfMemoryError="kill -9 %p"    # Self-heal in containerized envs
+    </pre>
+  </div>
+
+  <div class="callout-tip">
+    <strong>G1GC Tuning Golden Rules:</strong>
+    <ol>
+      <li>Don't over-tune. G1GC is self-adaptive. Set <code>-XX:MaxGCPauseMillis</code> and let G1 adjust Young Gen sizing automatically.</li>
+      <li>If you see frequent Full GCs, lower <code>InitiatingHeapOccupancyPercent</code> (e.g., 35 instead of 45) to start concurrent marking earlier.</li>
+      <li>Set <code>G1HeapRegionSize</code> so that humongous objects (arrays, strings > 512KB) are &lt; 50% of region size. Large objects in Humongous regions bypass Young Gen and are collected less efficiently.</li>
+      <li>Monitor <code>gc+heap=debug</code> logs. If Young Gen evacuation time dominates, your application creates too many short-lived objects — consider object pooling or scope reduction.</li>
+    </ol>
+  </div>
+
+  <h4>3.4 Common GC Pitfalls</h4>
+  <div class="two-col">
+    <div>
+      <h4>Memory Leaks in Java</h4>
+      <p>Java memory leaks = live references preventing GC. Common patterns:</p>
+      <ul>
+        <li><strong>Static collections</strong>: <code>static Map&lt;K,V></code> accumulating entries without removal</li>
+        <li><strong>Listener/callback leaks</strong>: registering listeners without deregistering</li>
+        <li><strong>ThreadLocal leaks</strong>: ThreadLocal values held in thread pool threads that outlive the request — use <code>remove()</code> in finally blocks</li>
+        <li><strong>Cache without eviction</strong>: unbounded caches growing indefinitely</li>
+        <li><strong>Classloader leaks</strong>: redeployment in app servers failing to GC the old ClassLoader's objects</li>
+      </ul>
+    </div>
+    <div>
+      <h4>Diagnosing GC Issues</h4>
+      <div class="code-block">
+        <pre>
+# Live heap histogram (no heap dump needed)
+jmap -histo:live &lt;pid> | head -30
+
+# Heap dump for offline analysis
+jmap -dump:format=b,file=heap.hprof &lt;pid>
+# Analyze with: Eclipse MAT, VisualVM, JProfiler
+
+# GC stats from running JVM
+jstat -gcutil &lt;pid> 1000 20
+# S0  S1   E   O   M  CCS YGC YGCT FGC FGCT  GCT
+# 0.0 50.2 78.3 41.2 95.8 93.4  142 2.614  0  0.000  2.614
+
+# JVM native memory (Metaspace, Code Cache, etc.)
+jcmd &lt;pid> VM.native_memory summary
+
+# GC log analysis tools
+# gceasy.io, gcviewer, perfetto
+        </pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════
+       SECTION 4: CLASS LOADING
+  ════════════════════════════════════════════════════════════════════ -->
+  <h3>4. Class Loading Subsystem</h3>
+  <p>Class loading is the process of reading a binary class representation and constructing a <code>Class</code> object in the JVM's runtime. It is lazy by default — classes are loaded only when first referenced. Understanding the delegation model is critical for framework development, hot reload, OSGi, and debugging <code>ClassNotFoundException</code> / <code>ClassCastException</code> issues.</p>
+
+  <!-- Class Loading Delegation SVG -->
+  <div class="diagram-container">
+    <svg viewBox="0 0 860 380" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:860px;display:block;margin:0 auto;">
+      <defs>
+        <marker id="cl-arr-up" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="270">
+          <polygon points="0 0, 8 3, 0 6" fill="#7ec8e3"/>
+        </marker>
+        <marker id="cl-arr-dn" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="90">
+          <polygon points="0 0, 8 3, 0 6" fill="#f0a030"/>
+        </marker>
+        <marker id="cl-arr-r" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#e05050"/>
+        </marker>
+      </defs>
+      <rect width="860" height="380" rx="12" fill="#0a0a1a"/>
+      <text x="430" y="26" text-anchor="middle" font-family="monospace" font-size="14" font-weight="bold" fill="#7ec8e3">Class Loading — Parent Delegation Model</text>
+
+      <!-- Custom ClassLoader (bottom of chain at app level) -->
+      <rect x="30" y="300" width="230" height="60" rx="8" fill="#1a0a0a" stroke="#e05050" stroke-width="2"/>
+      <text x="145" y="322" text-anchor="middle" font-family="monospace" font-size="11" fill="#f09090" font-weight="bold">Custom ClassLoader</text>
+      <text x="145" y="340" text-anchor="middle" font-family="monospace" font-size="10" fill="#c07070">extends ClassLoader</text>
+      <text x="145" y="355" text-anchor="middle" font-family="monospace" font-size="10" fill="#c07070">OSGi, Spring DevTools, Tomcat</text>
+
+      <!-- Application ClassLoader -->
+      <rect x="30" y="215" width="230" height="60" rx="8" fill="#1a1505" stroke="#c8a830" stroke-width="2"/>
+      <text x="145" y="237" text-anchor="middle" font-family="monospace" font-size="11" fill="#f0d870" font-weight="bold">Application ClassLoader</text>
+      <text x="145" y="253" text-anchor="middle" font-family="monospace" font-size="10" fill="#b09840">sun.misc.Launcher$AppClassLoader</text>
+      <text x="145" y="268" text-anchor="middle" font-family="monospace" font-size="10" fill="#b09840">Loads from -classpath / CLASSPATH</text>
+
+      <!-- Platform ClassLoader -->
+      <rect x="30" y="130" width="230" height="60" rx="8" fill="#0d1a2e" stroke="#4fa3d1" stroke-width="2"/>
+      <text x="145" y="152" text-anchor="middle" font-family="monospace" font-size="11" fill="#aad4f5" font-weight="bold">Platform ClassLoader</text>
+      <text x="145" y="168" text-anchor="middle" font-family="monospace" font-size="10" fill="#7090c0">jdk.internal.loader.BuiltinCL</text>
+      <text x="145" y="184" text-anchor="middle" font-family="monospace" font-size="10" fill="#7090c0">java.se.* modules (Java 9+)</text>
+
+      <!-- Bootstrap ClassLoader -->
+      <rect x="30" y="45" width="230" height="60" rx="8" fill="#071520" stroke="#7ec8e3" stroke-width="2"/>
+      <text x="145" y="67" text-anchor="middle" font-family="monospace" font-size="11" fill="#7ec8e3" font-weight="bold">Bootstrap ClassLoader</text>
+      <text x="145" y="83" text-anchor="middle" font-family="monospace" font-size="10" fill="#5090b0">Native C++ (no Java parent)</text>
+      <text x="145" y="99" text-anchor="middle" font-family="monospace" font-size="10" fill="#5090b0">java.lang.*, java.util.* (java.base)</text>
+
+      <!-- Delegation arrows (upward = delegate to parent) -->
+      <line x1="145" y1="300" x2="145" y2="275" stroke="#7ec8e3" stroke-width="2" marker-end="url(#cl-arr-up)"/>
+      <text x="155" y="292" font-family="monospace" font-size="9" fill="#7ec8e3">delegate</text>
+
+      <line x1="145" y1="215" x2="145" y2="190" stroke="#7ec8e3" stroke-width="2" marker-end="url(#cl-arr-up)"/>
+      <text x="155" y="207" font-family="monospace" font-size="9" fill="#7ec8e3">delegate</text>
+
+      <line x1="145" y1="130" x2="145" y2="105" stroke="#7ec8e3" stroke-width="2" marker-end="url(#cl-arr-up)"/>
+      <text x="155" y="122" font-family="monospace" font-size="9" fill="#7ec8e3">delegate</text>
+
+      <!-- Found / not found arrows (downward = return class) -->
+      <line x1="160" y1="105" x2="160" y2="130" stroke="#f0a030" stroke-width="1.5" stroke-dasharray="4" marker-end="url(#cl-arr-dn)"/>
+      <line x1="160" y1="190" x2="160" y2="215" stroke="#f0a030" stroke-width="1.5" stroke-dasharray="4" marker-end="url(#cl-arr-dn)"/>
+      <line x1="160" y1="275" x2="160" y2="300" stroke="#f0a030" stroke-width="1.5" stroke-dasharray="4" marker-end="url(#cl-arr-dn)"/>
+
+      <!-- Process description panel -->
+      <rect x="290" y="45" width="540" height="310" rx="8" fill="#0d0d1a" stroke="#333355" stroke-width="1"/>
+      <text x="560" y="68" text-anchor="middle" font-family="monospace" font-size="12" fill="#aad4f5" font-weight="bold">Delegation Algorithm — loadClass(name)</text>
+
+      <rect x="310" y="80" width="500" height="250" rx="6" fill="#080818" stroke="#222244" stroke-width="1"/>
+
+      <text x="320" y="102" font-family="monospace" font-size="11" fill="#c0c0f0" font-weight="bold">1. Check cache:</text>
+      <text x="340" y="118" font-family="monospace" font-size="10" fill="#9090c0">Class c = findLoadedClass(name);</text>
+      <text x="340" y="132" font-family="monospace" font-size="10" fill="#9090c0">if (c != null) return c;  // Already loaded by this CL</text>
+
+      <text x="320" y="154" font-family="monospace" font-size="11" fill="#c0c0f0" font-weight="bold">2. Delegate to parent:</text>
+      <text x="340" y="170" font-family="monospace" font-size="10" fill="#9090c0">if (parent != null)</text>
+      <text x="340" y="184" font-family="monospace" font-size="10" fill="#9090c0">  c = parent.loadClass(name);  // recurse up</text>
+      <text x="340" y="198" font-family="monospace" font-size="10" fill="#9090c0">else</text>
+      <text x="340" y="212" font-family="monospace" font-size="10" fill="#9090c0">  c = bootstrap.findClass(name); // native</text>
+
+      <text x="320" y="234" font-family="monospace" font-size="11" fill="#c0c0f0" font-weight="bold">3. Find locally (if parent failed):</text>
+      <text x="340" y="250" font-family="monospace" font-size="10" fill="#9090c0">if (c == null)</text>
+      <text x="340" y="264" font-family="monospace" font-size="10" fill="#9090c0">  c = findClass(name); // this CL's classpath</text>
+
+      <text x="320" y="286" font-family="monospace" font-size="11" fill="#f0d870" font-weight="bold">Key guarantee:</text>
+      <text x="340" y="302" font-family="monospace" font-size="10" fill="#c09040">java.lang.String is ALWAYS loaded by Bootstrap —</text>
+      <text x="340" y="316" font-family="monospace" font-size="10" fill="#c09040">prevents malicious or accidental class shadowing</text>
+    </svg>
+    <p style="text-align:center;font-size:12px;color:#888;margin-top:8px;">Figure 5: Class Loading delegation model — parent-first algorithm</p>
+  </div>
+
+  <h4>4.1 Class Loading Phases</h4>
+  <div class="three-col">
+    <div class="topic-card">
+      <h4>Phase 1: Loading</h4>
+      <p>The ClassLoader reads the binary representation (<code>.class</code> file bytes) and constructs a <code>java.lang.Class</code> object in the method area (Metaspace). The binary data can come from filesystem, JAR, network, or dynamically generated bytes (ASM/cglib/Byte Buddy).</p>
+    </div>
+    <div class="topic-card">
+      <h4>Phase 2: Linking</h4>
+      <p><strong>Verification</strong>: Bytecode verifier checks structural correctness (valid opcodes, type safety). <strong>Preparation</strong>: Static fields allocated + set to default values (0, null, false). <strong>Resolution</strong>: Symbolic references (e.g., <code>java/lang/String</code>) resolved to direct memory references — may be lazy or eager.</p>
+    </div>
+    <div class="topic-card">
+      <h4>Phase 3: Initialization</h4>
+      <p><code>&lt;clinit></code> method executed: static field assignments + static initializer blocks run. Synchronized — only one thread initializes a class. Other threads block until complete. This is why double-checked locking requires <code>volatile</code> — the initializing thread's writes must be visible.</p>
+    </div>
+  </div>
+
+  <div class="code-block">
+    <span class="tag">Java — ClassLoader Examples</span>
+    <pre>
+// Get classloader hierarchy
+ClassLoader cl = MyClass.class.getClassLoader();
+System.out.println(cl);           // AppClassLoader
+System.out.println(cl.getParent()); // PlatformClassLoader
+System.out.println(cl.getParent().getParent()); // null (Bootstrap - native)
+
+// Custom ClassLoader for hot reload
+public class HotReloadClassLoader extends ClassLoader {
+    private final Path classDir;
+
+    public HotReloadClassLoader(Path classDir, ClassLoader parent) {
+        super(parent);  // Respect parent delegation
+        this.classDir = classDir;
+    }
+
+    @Override
+    protected Class&lt;?> findClass(String name) throws ClassNotFoundException {
+        try {
+            byte[] bytes = Files.readAllBytes(
+                classDir.resolve(name.replace('.', '/') + ".class"));
+            return defineClass(name, bytes, 0, bytes.length);
+        } catch (IOException e) {
+            throw new ClassNotFoundException(name, e);
+        }
+    }
+}
+
+// ClassLoader leak in ThreadLocal — always remove!
+private static final ThreadLocal&lt;MyContext> context = new ThreadLocal&lt;>();
+try {
+    context.set(new MyContext());
+    processRequest();
+} finally {
+    context.remove();  // CRITICAL: prevents leak in thread pool threads
+}
+
+// Detect class loading issues
+-verbose:class                    // Print every loaded class
+-Xlog:class+load=debug            // Java 9+ unified logging
+    </pre>
+  </div>
+
+  <div class="callout-warning">
+    <strong>ClassCastException Trap:</strong> If the same class name is loaded by <em>two different ClassLoaders</em>, they are treated as completely different types. Casting between them throws <code>ClassCastException</code> even though the class names are identical. This is the source of many framework bugs (e.g., Hibernate entity vs. DTO cast failures in OSGi environments, or Spring's <code>LazyInitializationException</code> with proxy class mismatch).
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════
+       SECTION 5: JIT COMPILER
+  ════════════════════════════════════════════════════════════════════ -->
+  <h3>5. JIT Compiler — Tiered Compilation &amp; Optimization</h3>
+  <p>
+    HotSpot's JIT compiler is responsible for converting interpreted bytecode into optimized native machine code for "hot" methods. It uses a <strong>tiered compilation</strong> strategy that balances startup time (fast partial compilation) against peak throughput (fully optimized native code).
+  </p>
+
+  <h4>5.1 Compilation Tiers</h4>
+  <table class="comparison-table">
+    <thead>
+      <tr><th>Tier</th><th>Name</th><th>Compiler</th><th>Profile Data</th><th>Speed</th><th>Quality</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>0</td>
+        <td>Interpreter</td>
+        <td>Template Interpreter</td>
+        <td>Method call counts, back-edge counts</td>
+        <td>Slowest</td>
+        <td>None</td>
+      </tr>
+      <tr>
+        <td>1</td>
+        <td>C1 Simple</td>
+        <td>C1 (Client)</td>
+        <td>None</td>
+        <td>Fast compile</td>
+        <td>Basic optimizations</td>
+      </tr>
+      <tr>
+        <td>2</td>
+        <td>C1 Limited Profile</td>
+        <td>C1 (Client)</td>
+        <td>Method invocation + branch data</td>
+        <td>Fast compile</td>
+        <td>Slightly better</td>
+      </tr>
+      <tr>
+        <td>3</td>
+        <td>C1 Full Profile</td>
+        <td>C1 (Client)</td>
+        <td>Full profiling data (type profiles, etc.)</td>
+        <td>Medium compile</td>
+        <td>Best C1</td>
+      </tr>
+      <tr>
+        <td>4</td>
+        <td>C2 Optimized</td>
+        <td>C2 (Server)</td>
+        <td>Uses T3 profile data</td>
+        <td>Slow compile</td>
+        <td>Maximum (near native C++)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout-insight">
+    <strong>How Tiering Works:</strong> A method starts at Tier 0 (interpreted). When it gets "hot" (invocation count exceeds threshold), it is compiled at Tier 3 (C1 with profiling). After gathering enough profiling data, C2 compiles it at Tier 4 with aggressive speculative optimizations. This allows fast startup while achieving peak throughput after JVM warmup (~2-5 minutes for large services).
+  </div>
+
+  <h4>5.2 Key JIT Optimizations</h4>
+  <div class="two-col">
+    <div>
+      <h4>Method Inlining</h4>
+      <p>The most impactful JIT optimization. Small, frequently-called methods (getters, predicates) are inlined at their call sites — eliminating call overhead and enabling further optimizations across the boundary. Default inline limit: 35 bytecodes (<code>-XX:MaxInlineSize</code>), or up to 325 for "hot" methods (<code>-XX:FreqInlineSize</code>). Excessive class hierarchy depth kills inlining — the JIT can't inline a virtual call if it can't devirtualize it.</p>
+      <div class="code-block">
+        <pre>
+// BEFORE inlining
+int result = obj.getValue();  // virtual call
+
+// AFTER inlining (JIT sees obj is always type Foo)
+int result = obj.field;  // direct field access!
+// (speculative devirtualization + inlining)
+        </pre>
+      </div>
+    </div>
+    <div>
+      <h4>On-Stack Replacement (OSR)</h4>
+      <p>Allows the JVM to switch a currently-executing method from interpreted to compiled code <em>mid-execution</em> — specifically when a long-running loop's body becomes hot enough for JIT compilation. Without OSR, you'd have to wait for the method to return before the compiled version runs. OSR is triggered by <em>back-edge counters</em>. Important for batch processing loops that run for seconds.</p>
+      <div class="code-block">
+        <pre>
+// This loop will trigger OSR
+for (int i = 0; i &lt; 100_000_000; i++) {
+    // JIT compiles this mid-loop when
+    // back-edge count exceeds threshold
+    // (-XX:BackEdgeThreshold=100000)
+    process(data[i]);
+}
+        </pre>
+      </div>
+    </div>
+  </div>
+
+  <h4>5.3 Deoptimization</h4>
+  <p>
+    When speculative JIT optimizations become invalid (e.g., a new class is loaded that violates a devirtualization assumption), the JVM must <em>deoptimize</em> — discard the compiled code and fall back to interpretation. Deoptimization is expensive: it creates a <em>deoptimization trap</em>, pauses the thread, reconstructs the interpreter stack frame, and resumes. Repeated deoptimizations cause significant latency spikes.
+  </p>
+
+  <div class="callout-production">
+    <strong>Production JIT Diagnostic:</strong>
+    <div class="code-block">
+      <pre>
+# Print JIT compilation decisions
+-XX:+PrintCompilation
+# Output: timestamp  comp_id  attr (flags)  method_name  size  deopt_reason
+#   1234  42  3  java.util.HashMap::get (69 bytes)
+#   1235  43% 4  com.example.HotPath::process (123 bytes)  // OSR (%)
+
+# Inlining decisions
+-XX:+PrintInlining  (requires -XX:+UnlockDiagnosticVMOptions)
+
+# Detect deoptimizations
+-XX:+TraceDeoptimization  (requires diagnostic unlock)
+
+# Compiler threads (default: min(# of CPUs, 16))
+-XX:CICompilerCount=4
+
+# Disable tiered compilation (use only C2)
+-XX:-TieredCompilation
+
+# Warmup: send synthetic traffic before going live
+# Or use -XX:CompileThreshold to lower hot method threshold
+      </pre>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════
+       SECTION 6: ESCAPE ANALYSIS
+  ════════════════════════════════════════════════════════════════════ -->
+  <h3>6. Escape Analysis &amp; Scalar Replacement</h3>
+  <p>
+    Escape analysis is a JIT-level analysis that determines whether an object's lifetime is contained within a method or thread. If an object <em>does not escape</em> its creating scope, the JVM can apply three powerful optimizations:
+  </p>
+
+  <div class="three-col">
+    <div class="topic-card">
+      <h4>Stack Allocation</h4>
+      <p>Objects that don't escape the method are allocated on the <em>JVM stack frame</em> instead of the heap. Stack allocation is dramatically faster (no GC pressure, no synchronization, cache-local) and the memory is reclaimed automatically when the method returns. The JVM does this transparently — you don't need to change your code.</p>
+      <div class="code-block">
+        <pre>
+// Point doesn't escape → stack-allocated
+Point p = new Point(x, y);
+double dist = Math.sqrt(p.x*p.x + p.y*p.y);
+return dist;
+// p is never stored, returned, or passed
+// to another thread → JIT eliminates heap alloc
+        </pre>
+      </div>
+    </div>
+    <div class="topic-card">
+      <h4>Scalar Replacement</h4>
+      <p>The JIT "explodes" an object into its constituent scalar fields and treats them as individual local variables. The object never exists as a heap allocation at all — only its fields exist (potentially in CPU registers). This is the deepest form of escape analysis optimization, enabling zero-cost value semantics for small objects.</p>
+      <div class="code-block">
+        <pre>
+// JIT replaces this:
+Point p = new Point(x, y);
+return p.x + p.y;
+
+// With: (no allocation, no GC)
+int px = x;
+int py = y;
+return px + py;
+// Object "Point" never allocated!
+        </pre>
+      </div>
+    </div>
+    <div class="topic-card">
+      <h4>Lock Elision</h4>
+      <p>If escape analysis determines an object is only accessible by a single thread, any <code>synchronized</code> blocks on that object are eliminated. The lock is "elided" — no actual synchronization occurs. This makes it safe to use thread-safe collection types (<code>Vector</code>, <code>StringBuffer</code>) in single-thread local code without performance penalty.</p>
+      <div class="code-block">
+        <pre>
+// JIT eliminates this synchronization:
+synchronized(localStringBuffer) {
+    localStringBuffer.append(x);
+}
+// localStringBuffer doesn't escape →
+// lock is elided entirely by JIT
+        </pre>
+      </div>
+    </div>
+  </div>
+
+  <div class="callout-tip">
+    <strong>Escape Analysis Pitfalls:</strong> Escape analysis is defeated by: (1) storing the object in a field or static variable, (2) passing it as an argument to a non-inlined method, (3) returning it from the method, (4) passing it across thread boundaries. Verify escape analysis is working with <code>-XX:+PrintEscapeAnalysis</code> (requires <code>-XX:+UnlockDiagnosticVMOptions</code>). Note: Java 21's <strong>Virtual Threads</strong> benefit enormously from escape analysis since virtual thread stacks are heap-allocated.
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════
+       SECTION 7: JAVA MEMORY MODEL
+  ════════════════════════════════════════════════════════════════════ -->
+  <h3>7. Java Memory Model (JMM) — Happens-Before, Volatile &amp; Memory Barriers</h3>
+  <p>
+    The Java Memory Model (JMM), defined in the JLS §17, specifies the rules for visibility and ordering of memory operations across threads. Understanding the JMM is non-negotiable for writing correct concurrent code. The JMM is intentionally relaxed — modern CPUs and compilers reorder instructions for performance — and the JMM defines precisely which reorderings are allowed.
+  </p>
+
+  <h4>7.1 The Happens-Before Relation</h4>
+  <p>
+    A <strong>happens-before</strong> (HB) relationship guarantees that all memory writes by action A are visible to action B. Without a HB relationship, there is <em>no guarantee</em> that a write in one thread is ever seen by another thread — the JVM, JIT, or CPU may reorder or cache the write indefinitely.
+  </p>
+
+  <table class="comparison-table">
+    <thead>
+      <tr><th>Happens-Before Rule</th><th>Action A (writer)</th><th>Action B (reader)</th><th>Mechanism</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Program Order</strong></td>
+        <td>Any action in thread T</td>
+        <td>Any subsequent action in same thread T</td>
+        <td>Intra-thread ordering (trivial)</td>
+      </tr>
+      <tr>
+        <td><strong>Monitor Lock</strong></td>
+        <td><code>synchronized</code> unlock of monitor M</td>
+        <td>Subsequent <code>synchronized</code> lock of same M</td>
+        <td>mutex / OS lock</td>
+      </tr>
+      <tr>
+        <td><strong>Volatile Write/Read</strong></td>
+        <td>Write to volatile field V</td>
+        <td>Subsequent read of same V by any thread</td>
+        <td>Memory fence (MFENCE/SFENCE)</td>
+      </tr>
+      <tr>
+        <td><strong>Thread Start</strong></td>
+        <td>Thread.start() call</td>
+        <td>First action in started thread</td>
+        <td>Thread creation barrier</td>
+      </tr>
+      <tr>
+        <td><strong>Thread Join</strong></td>
+        <td>Last action in thread T</td>
+        <td>Thread.join() return in joining thread</td>
+        <td>Thread termination barrier</td>
+      </tr>
+      <tr>
+        <td><strong>Transitivity</strong></td>
+        <td>If A HB B and B HB C</td>
+        <td>Then A HB C</td>
+        <td>Closure of HB relation</td>
+      </tr>
+      <tr>
+        <td><strong>Static Init</strong></td>
+        <td>Static initializer (&lt;clinit>)</td>
+        <td>Any thread that reads the static field</td>
+        <td>Class initialization lock</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h4>7.2 Volatile Semantics</h4>
+  <p>
+    A <code>volatile</code> field has two guarantees: (1) <strong>Visibility</strong>: every write is immediately visible to all threads. (2) <strong>Ordering</strong>: volatile writes/reads cannot be reordered with other memory operations (full memory fence semantics on x86; on ARM/POWER, explicit barrier instructions are emitted).
+  </p>
+
+  <div class="code-block">
+    <span class="tag">Java — volatile, DCL, Happens-Before</span>
+    <pre>
+// BROKEN: without volatile, instance may be seen partially constructed
+// JIT can reorder: allocate → publish reference → write fields
+class Singleton {
+    private static Singleton instance;  // ← BUG: not volatile
+    public static Singleton get() {
+        if (instance == null) {
+            synchronized (Singleton.class) {
+                if (instance == null)
+                    instance = new Singleton();  // reordering possible!
+            }
+        }
+        return instance;
+    }
+}
+
+// CORRECT: volatile ensures write to instance happens-before the read
+class Singleton {
+    private static volatile Singleton instance;  // ← volatile required
+    public static Singleton get() {
+        if (instance == null) {                  // read volatile
+            synchronized (Singleton.class) {
+                if (instance == null)
+                    instance = new Singleton();  // write volatile: HB established
+            }
+        }
+        return instance;
+    }
+}
+
+// CORRECT alternative: Initialization-on-demand holder (preferred)
+class Singleton {
+    private static class Holder {
+        static final Singleton INSTANCE = new Singleton();
+        // Class init lock = HB guarantee, no volatile needed
+    }
+    public static Singleton get() { return Holder.INSTANCE; }
+}
+
+// Memory ordering example
+class FlaggedData {
+    private int data;
+    private volatile boolean ready;
+
+    // Thread 1
+    void publish(int value) {
+        data = value;         // normal write
+        ready = true;         // volatile write: SFENCE → flushes data write
+    }
+
+    // Thread 2
+    int consume() {
+        while (!ready) {}     // volatile read: LFENCE → subsequent reads see data write
+        return data;          // guaranteed to see value written by Thread 1
+    }
+}
+
+// VarHandle for finer-grained memory ordering (Java 9+)
+VarHandle vh = MethodHandles.lookup().findVarHandle(MyClass.class, "field", int.class);
+vh.setOpaque(obj, 42);          // relaxed write (no fence)
+vh.setRelease(obj, 42);         // write with release fence
+int v = (int) vh.getAcquire(obj); // read with acquire fence
+vh.compareAndSet(obj, 0, 42);   // CAS with full fence
+    </pre>
+  </div>
+
+  <h4>7.3 Memory Barriers on Modern CPUs</h4>
+  <div class="two-col">
+    <div>
+      <p>At the CPU level, HotSpot emits memory fence instructions:</p>
+      <ul>
+        <li><strong>LoadLoad</strong>: Prevents load reordering — subsequent loads see results of preceding loads</li>
+        <li><strong>StoreStore</strong>: Preceding stores complete before subsequent stores</li>
+        <li><strong>LoadStore</strong>: Loads complete before subsequent stores</li>
+        <li><strong>StoreLoad</strong>: Most expensive — flushes store buffer. Used by <code>volatile</code> writes on x86 (MFENCE or LOCK XADD)</li>
+      </ul>
+      <p>On <strong>x86</strong>, the TSO (Total Store Order) memory model is relatively strong — LoadLoad and LoadStore barriers are free (hardware-guaranteed). Only StoreLoad requires an explicit MFENCE. On <strong>ARM/AArch64</strong>, all four barrier types require explicit <code>DMB</code> instructions.</p>
+    </div>
+    <div>
+      <div class="code-block">
+        <span class="tag">x86 JIT — volatile write assembly</span>
+        <pre>
+// Java: volatile int x = 42;
+// JIT compiles to (x86):
+
+mov [memory_address], 42
+lock add [rsp], 0    ; MFENCE equivalent
+                     ; (cheaper than MFENCE on modern Intel)
+
+// Java: volatile int x = 42; (on AArch64)
+str w0, [x1]         ; store value
+dmb ish              ; full memory barrier (inner shareable)
+                     ; ARM requires explicit barriers for both
+                     ; store-to-load AND load-to-store
+
+// Monitor lock (synchronized) compiles to:
+// ACQUIRE lock:  xchg or lock cmpxchg (implied MFENCE)
+// RELEASE lock:  mov + MFENCE (store-load barrier)
+        </pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════
+       SECTION 8: JVM TUNING
+  ════════════════════════════════════════════════════════════════════ -->
+  <h3>8. JVM Tuning — Production Configuration Reference</h3>
+
+  <h4>8.1 Heap Sizing Strategy</h4>
+  <div class="callout-production">
+    <strong>Production Heap Sizing Principles:</strong>
+    <ol>
+      <li><strong>Equal Xms and Xmx</strong>: Eliminates heap resize pauses and OS memory pressure fluctuations. Always use <code>-Xms4g -Xmx4g</code> pattern.</li>
+      <li><strong>Leave OS headroom</strong>: JVM total memory = Heap + Metaspace + Code Cache + Thread Stacks + Direct Memory + GC structures. For a 8GB container, set <code>-Xmx5g</code> max, not 7.5g.</li>
+      <li><strong>Container-aware sizing</strong> (Java 10+): Use <code>-XX:+UseContainerSupport</code> (default since Java 11). The JVM reads cgroup memory limits and auto-sizes heap to <code>-XX:MaxRAMPercentage=75.0</code> (default 25%). Set this appropriately instead of hardcoding -Xmx in containers.</li>
+      <li><strong>Young Gen sizing</strong>: Default NewRatio=2 means Old:Young=2:1. For workloads with many short-lived objects (web request processing), increase Young Gen to reduce promotion rate: <code>-XX:NewRatio=1</code> or <code>-XX:G1NewSizePercent=40</code>.</li>
+    </ol>
+  </div>
+
+  <div class="code-block">
+    <span class="tag">JVM Flags — Production-Ready Baseline (Java 17+, G1GC)</span>
+    <pre>
+# ─── HEAP ─────────────────────────────────────────────────────────────────
+-Xms4g -Xmx4g                          # Equal start/max to avoid resize
+
+# ─── GC ALGORITHM ─────────────────────────────────────────────────────────
+-XX:+UseG1GC
+-XX:MaxGCPauseMillis=150               # Target pause SLA
+-XX:G1HeapRegionSize=8m                # Tune based on object sizes
+-XX:InitiatingHeapOccupancyPercent=40  # Start concurrent marking at 40%
+-XX:G1NewSizePercent=20
+-XX:G1MaxNewSizePercent=40
+-XX:+G1UseAdaptiveIHOP                 # Adaptive IHOP (Java 9+)
+-XX:G1MixedGCCountTarget=8            # Spread Mixed GC over 8 collections
+
+# ─── METASPACE ──────────────────────────────────────────────────────────────
+-XX:MetaspaceSize=256m
+-XX:MaxMetaspaceSize=256m
+
+# ─── CODE CACHE ─────────────────────────────────────────────────────────────
+-XX:ReservedCodeCacheSize=256m
+
+# ─── GC LOGGING (Java 9+ Unified) ────────────────────────────────────────
+-Xlog:gc*,gc+heap=debug,gc+ref=debug:file=/logs/gc.log:time,uptime,level,tags:filecount=10,filesize=50m
+
+# ─── DIAGNOSTICS ────────────────────────────────────────────────────────────
+-XX:+HeapDumpOnOutOfMemoryError
+-XX:HeapDumpPath=/dumps/heap.hprof
+-XX:+ExitOnOutOfMemoryError            # Kill JVM on OOM (for container restart)
+
+# ─── STARTUP ────────────────────────────────────────────────────────────────
+-XX:+TieredCompilation                 # Default, ensure not disabled
+-XX:CICompilerCount=4                  # Tune to CPU core count
+
+# ─── CONTAINERS (Java 11+) ───────────────────────────────────────────────
+-XX:+UseContainerSupport
+-XX:MaxRAMPercentage=75.0              # Use 75% of container memory for heap
+
+# ─── SECURITY / PERF ─────────────────────────────────────────────────────
+-Djava.security.egd=file:/dev/urandom  # Fast SecureRandom on Linux
+-Dfile.encoding=UTF-8
+-Djava.net.preferIPv4Stack=true        # Avoid IPv6 DNS resolution latency
+    </pre>
+  </div>
+
+  <h4>8.2 GC Log Analysis</h4>
+  <div class="code-block">
+    <span class="tag">GC Log — Reading G1GC Output</span>
+    <pre>
+# Sample G1GC log line (Java 17, unified logging):
+[2.345s][info][gc,start     ] GC(5) Pause Young (Normal) (G1 Evacuation Pause)
+[2.345s][info][gc,task      ] GC(5) Using 8 workers of 8 for evacuation
+[2.356s][info][gc,phases    ] GC(5)   Pre Evacuate Collection Set: 0.2ms
+[2.356s][info][gc,phases    ] GC(5)   Evacuate Collection Set: 9.8ms
+[2.356s][info][gc,phases    ] GC(5)   Post Evacuate Collection Set: 0.4ms
+[2.356s][info][gc,heap      ] GC(5) Eden regions: 512->0(400)
+[2.356s][info][gc,heap      ] GC(5) Survivor regions: 20->24(80)
+[2.356s][info][gc,heap      ] GC(5) Old regions: 234->234
+[2.356s][info][gc,heap      ] GC(5) Humongous regions: 2->2
+[2.356s][info][gc,heap      ] GC(5) Metaspace: 48234K->48234K(1097728K)
+[2.356s][info][gc           ] GC(5) Pause Young (Normal) 3276M->1652M(4096M) 11.2ms
+#                                   ^ before    ^ after   ^ heap   ^ PAUSE TIME
+
+# Red flags to look for:
+# 1. Pause Young (Evacuation Failure) → survivor/old gen too full
+# 2. Pause Full → fallback full GC, indicates G1 can't keep up
+# 3. Pause Young pause time > MaxGCPauseMillis target
+# 4. Humongous regions count growing → large object allocation problem
+# 5. Old regions growing linearly → tenured objects not being collected (leak?)
+
+# Key metrics to monitor:
+# - GC Pause time (p99, max)
+# - GC throughput: (elapsed - GC time) / elapsed, target >95%
+# - Heap allocation rate (MB/s)
+# - Promotion rate (bytes/s moved to Old Gen)
+# - Humongous allocation rate
+    </pre>
+  </div>
+
+  <h4>8.3 JVM Diagnostic Tooling Reference</h4>
+  <table class="comparison-table">
+    <thead>
+      <tr><th>Tool</th><th>Purpose</th><th>Command / Usage</th><th>Notes</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>jps</code></td>
+        <td>List JVM processes</td>
+        <td><code>jps -lv</code></td>
+        <td>Shows PID + main class + JVM args</td>
+      </tr>
+      <tr>
+        <td><code>jstat</code></td>
+        <td>GC statistics (live)</td>
+        <td><code>jstat -gcutil &lt;pid> 1000</code></td>
+        <td>Per-generation occupancy, GC count/time</td>
+      </tr>
+      <tr>
+        <td><code>jmap</code></td>
+        <td>Heap histograms, heap dumps</td>
+        <td><code>jmap -histo:live &lt;pid></code></td>
+        <td>Force GC before histogram with :live</td>
+      </tr>
+      <tr>
+        <td><code>jcmd</code></td>
+        <td>Multi-purpose diagnostic</td>
+        <td><code>jcmd &lt;pid> help</code></td>
+        <td>Thread dump, GC.run, VM.flags, JFR</td>
+      </tr>
+      <tr>
+        <td><code>jstack</code></td>
+        <td>Thread stack dump</td>
+        <td><code>jstack -l &lt;pid></code></td>
+        <td>Detect deadlocks, thread contention</td>
+      </tr>
+      <tr>
+        <td><strong>JFR</strong></td>
+        <td>Java Flight Recorder (low-overhead profiling)</td>
+        <td><code>jcmd &lt;pid> JFR.start duration=60s filename=app.jfr</code></td>
+        <td>&lt;1% overhead; analyze with JMC or IntelliJ</td>
+      </tr>
+      <tr>
+        <td><strong>Async Profiler</strong></td>
+        <td>CPU/allocation/lock profiling (wall clock)</td>
+        <td><code>asprof -d 30 -f flame.svg &lt;pid></code></td>
+        <td>No safepoint bias; flamegraph output</td>
+      </tr>
+      <tr>
+        <td><strong>Eclipse MAT</strong></td>
+        <td>Heap dump analysis</td>
+        <td>Load .hprof file</td>
+        <td>Dominator tree, OQL for leak detection</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- ═══════════════════════════════════════════════════════════════
+       INTERVIEW Q&A
+  ════════════════════════════════════════════════════════════════════ -->
+  <h3>Interview Q&amp;A — Senior-Level Questions</h3>
+
+  <div class="qa-block">
+    <div class="qa-question">Q1: Explain the difference between a Minor GC and a Full GC. Why can frequent Minor GCs sometimes lead to Major GC problems?</div>
+    <div class="qa-answer">
+      <p><strong>Minor GC</strong> collects only the Young Generation (Eden + one Survivor space) using a stop-the-world copying collection. It is typically fast (1–20ms) because it only needs to traverse live objects, and most Young Gen objects are dead. The cost is proportional to the number of <em>live</em> objects, not the total heap size.</p>
+      <p><strong>Full GC</strong> collects both Young and Old Generation, typically including compaction. With Serial/Parallel collectors, this is a multi-second STW pause. G1GC avoids traditional Full GC by using concurrent collection cycles, but can still fall back to a serial Full GC if concurrent collection fails to keep up with allocation rate.</p>
+      <p><strong>How Minor GC leads to Full GC:</strong> If Survivor spaces are too small, objects that should be in Survivor space are instead <em>prematurely promoted</em> to Old Generation — even if they are short-lived. This fills Old Gen quickly, triggering Major GC. Solutions: increase <code>-XX:SurvivorRatio</code> to allocate larger Survivor spaces, or reduce <code>-XX:MaxTenuringThreshold</code> to control promotion timing more carefully. In G1GC, this manifests as Evacuation Failure when survivor regions are exhausted.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q2: You're seeing frequent G1GC Full GCs in production. How do you diagnose and fix this?</div>
+    <div class="qa-answer">
+      <p><strong>Diagnosis steps:</strong></p>
+      <ol>
+        <li>Check GC logs for <code>Pause Full</code> events and their triggers (Evacuation Failure, Humongous Allocation, etc.)</li>
+        <li>Check <code>jstat -gcutil &lt;pid></code> — is Old Gen occupancy consistently high (>80%)? Is Metaspace growing?</li>
+        <li>Check for heap dump signs of memory leak: <code>jmap -histo:live &lt;pid></code> — any class accumulating objects?</li>
+        <li>Check <code>InitiatingHeapOccupancyPercent</code> — if too high, concurrent marking starts too late.</li>
+      </ol>
+      <p><strong>Common causes and fixes:</strong></p>
+      <ul>
+        <li><strong>Memory leak</strong>: Static collections, ThreadLocal leaks, ClassLoader leaks → fix the leak</li>
+        <li><strong>IHOP too high</strong>: Concurrent marking starts too late → reduce <code>-XX:InitiatingHeapOccupancyPercent</code> from 45 to 30-35</li>
+        <li><strong>Humongous objects</strong>: Large arrays/strings creating Humongous allocations that bypass Young Gen → increase <code>G1HeapRegionSize</code> so objects are no longer Humongous</li>
+        <li><strong>Heap too small</strong>: Application genuinely needs more heap → increase <code>-Xmx</code></li>
+        <li><strong>Allocation rate too high</strong>: Application creates objects faster than GC can collect → reduce object creation, use object pooling, or move to ZGC for better throughput-pause balance</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q3: What is the difference between PermGen and Metaspace? Why did Java 8 make this change?</div>
+    <div class="qa-answer">
+      <p><strong>PermGen</strong> (before Java 8) was a fixed-size heap region that stored class metadata, method bytecode, constant pools, and interned strings. Its fixed size caused the infamous <code>OutOfMemoryError: PermGen space</code> — even if the JVM heap was mostly free.</p>
+      <p><strong>Metaspace</strong> (Java 8+) stores the same class metadata but in <em>native memory</em> outside the Java heap. It grows dynamically up to <code>-XX:MaxMetaspaceSize</code> (default: unlimited, bounded by OS memory). Interned strings were moved to the heap (String pool in heap).</p>
+      <p><strong>Why the change:</strong> (1) PermGen was notoriously hard to size — developers guessed at <code>-XX:MaxPermSize</code>. (2) With dynamic languages (Groovy, Clojure) and heavy reflection generating many classes, PermGen filled rapidly. (3) PermGen GC was complex and tied to Full GC cycles. Native memory allocation is simpler and doesn't need GC — it's freed when the ClassLoader that loaded the class is GC'd. (4) Future improvements (like AppCDS class sharing) are easier with native-memory metadata.</p>
+      <p><strong>Caution:</strong> Metaspace leaks are harder to detect because they don't show up in heap dumps. Monitor with <code>jcmd &lt;pid> VM.native_memory</code> or JMX Metaspace pool metrics.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q4: Explain tiered compilation and why application "warmup" matters in production.</div>
+    <div class="qa-answer">
+      <p><strong>Tiered compilation</strong> (enabled by default since Java 8) means methods start in the interpreter (Tier 0), then get compiled by the C1 compiler at progressively more instrumented levels (Tiers 1–3), and finally get fully optimized by C2 (Tier 4) using the profiling data collected by C1.</p>
+      <p><strong>Why warmup matters:</strong> For the first several minutes after startup, methods are either interpreted or compiled at lower tiers — performance is significantly below peak. In production environments:
+      <ul>
+        <li>A freshly deployed service will have higher latency and lower throughput until JIT compilation reaches steady state</li>
+        <li>Load balancer health checks passing before JIT warmup can cause latency SLA violations under production load</li>
+        <li>Autoscaling that adds new instances under load may be counterproductive if new instances serve traffic before warming up</li>
+      </ul>
+      <strong>Solutions:</strong> (1) Send synthetic/shadow traffic before marking instance healthy in load balancer. (2) Use <a href="https://openjdk.org/jeps/483">JEP 483 Ahead-of-Time Class Loading &amp; Linking</a> (Java 24+). (3) Use GraalVM Native Image for instant startup (no JIT warmup — everything ahead-of-time). (4) Use CDS (Class Data Sharing) to pre-share class metadata across JVMs with <code>-Xshare:on</code>.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q5: What is a happens-before relationship? Give a practical example of a concurrency bug caused by missing HB.</div>
+    <div class="qa-answer">
+      <p>A <strong>happens-before (HB)</strong> relationship is a guarantee from the JMM that all memory writes performed by action A are visible to action B — the writes are not merely "probably" visible, they are <em>guaranteed</em> visible. Without HB, the JIT, CPU, and memory subsystem are free to reorder, cache, or delay writes arbitrarily.</p>
+      <p><strong>Practical example — broken flag pattern:</strong></p>
+      <pre style="background:#0a0a1a;color:#c0c0c0;padding:12px;border-radius:6px;font-size:12px;">
+// Thread 1:
+boolean running = false; // NOT volatile
+running = true;          // write to shared variable
+
+// Thread 2:
+while (!running) {}      // read shared variable
+doWork();
+
+// BUG: Thread 2 may spin FOREVER because:
+// 1. The write to running is in Thread 1's CPU store buffer
+// 2. JIT may cache running in a register (Thread 2 never re-reads memory)
+// 3. No HB relationship between Thread 1's write and Thread 2's read
+
+// FIX:
+volatile boolean running = false;
+// Now: write to volatile (Thread 1) HB read of volatile (Thread 2)
+// All of Thread 1's writes before "running = true" are also visible
+      </pre>
+      <p>The insidious part: this bug may not manifest on x86 (due to TSO strong memory model) but will reliably fail on ARM-based servers (AWS Graviton, Apple M-series) because ARM has a weaker memory model requiring explicit barriers.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q6: What is escape analysis? Can it eliminate heap allocations in production Java code?</div>
+    <div class="qa-answer">
+      <p><strong>Escape analysis</strong> is a JIT-level dataflow analysis that determines whether an object's reference "escapes" beyond its creating scope (method or thread). If an object doesn't escape, the JIT can apply:</p>
+      <ul>
+        <li><strong>Stack allocation</strong>: Allocate the object on the stack frame instead of heap</li>
+        <li><strong>Scalar replacement</strong>: Decompose the object into individual scalar fields, potentially keeping them in CPU registers</li>
+        <li><strong>Lock elision</strong>: Remove synchronization on thread-local objects</li>
+      </ul>
+      <p><strong>Production reality:</strong> Yes, escape analysis eliminates significant heap allocations in practice. Common examples: iterator objects in enhanced for loops over ArrayList, temporary Point/Rectangle objects in geometry code, intermediate result objects in stream operations (sometimes). However, escape analysis is defeated by any code that stores the reference beyond the method scope — including calls to non-inlined methods (the JIT can't analyze across unoptimized call boundaries).</p>
+      <p><strong>Java 21+ Value Types (Project Valhalla)</strong>: The upcoming JEP 401 (value classes) will provide <em>guaranteed</em> flat/stack layout for small value types, without relying on escape analysis heuristics. This is the long-term solution for allocation elimination.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q7: Your service has a 4GB heap but is being OOM-killed in a 6GB container. What's happening and how do you fix it?</div>
+    <div class="qa-answer">
+      <p>This is a common production issue caused by <strong>non-heap JVM memory consumption</strong>. The JVM's total memory footprint is: Heap + Metaspace + Code Cache + Thread Stacks + Direct Memory + GC structures + JVM internal overhead.</p>
+      <p><strong>Diagnosis:</strong></p>
+      <pre style="background:#0a0a1a;color:#c0c0c0;padding:12px;border-radius:6px;font-size:12px;">
+# Check native memory breakdown
+jcmd &lt;pid> VM.native_memory summary
+
+# Output might show:
+# Total: reserved=6500MB, committed=5800MB
+# -  Java Heap: reserved=4096MB, committed=4096MB
+# -  Class:     reserved=1056MB, committed=112MB  ← Metaspace!
+# -  Thread:    reserved=550MB,  committed=550MB  ← 1000 threads * 512KB
+# -  Code:      reserved=248MB,  committed=248MB  ← Code cache
+# -  GC:        reserved=214MB,  committed=214MB  ← G1 structures
+# -  Other:     reserved=336MB,  committed=180MB  ← Direct memory, JNI
+      </pre>
+      <p><strong>Common culprits:</strong>
+      <ul>
+        <li><strong>Thread stacks</strong>: 1000 threads × 1MB default = 1GB. Fix: <code>-Xss256k</code> if stack depth permits, or reduce thread count (use Virtual Threads)</li>
+        <li><strong>Direct memory</strong>: Netty/NIO off-heap buffers. Fix: <code>-XX:MaxDirectMemorySize=512m</code></li>
+        <li><strong>Metaspace</strong>: Unbounded class loading. Fix: <code>-XX:MaxMetaspaceSize=256m</code></li>
+        <li><strong>Code Cache</strong>: Filled by JIT. Fix: <code>-XX:ReservedCodeCacheSize=256m</code></li>
+      </ul>
+      <strong>Container-aware solution:</strong> Java 11+ with <code>-XX:+UseContainerSupport -XX:MaxRAMPercentage=60</code> lets the JVM auto-size heap based on container memory, leaving room for non-heap memory.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q8: Explain the class loading delegation model and when/why you would break it.</div>
+    <div class="qa-answer">
+      <p>The <strong>parent delegation model</strong> works as follows: when a ClassLoader is asked to load a class, it <em>first</em> delegates to its parent ClassLoader. Only if the parent cannot find the class does the child attempt to load it locally. This chain ends at the Bootstrap ClassLoader which loads core Java classes (java.lang.*, etc.).</p>
+      <p><strong>Why this model:</strong> (1) Security — prevents user code from replacing <code>java.lang.String</code> or <code>java.security.Policy</code>. (2) Consistency — ensures <code>java.lang.Object</code> is always the same class everywhere. (3) Avoids duplicate class loading.</p>
+      <p><strong>When to break it (child-first delegation):</strong></p>
+      <ul>
+        <li><strong>Application servers</strong> (Tomcat, OSGi): Different web applications may use different versions of the same library. Tomcat's <code>WebappClassLoader</code> uses child-first to isolate webapps — it searches the webapp's WEB-INF/lib before the server's classpath.</li>
+        <li><strong>Hot reload / DevTools</strong>: Need to reload modified classes without restarting the JVM. Custom ClassLoaders with child-first semantics handle this.</li>
+        <li><strong>Plugin systems</strong>: Each plugin has its own ClassLoader to isolate dependencies.</li>
+        <li><strong>SPI (Service Provider Interface)</strong>: The Thread Context ClassLoader (TCCL) pattern breaks strict delegation for JNDI, JDBC drivers — the Bootstrap CL needs to load classes from the application classloader.</li>
+      </ul>
+      <p><strong>Risk:</strong> Breaking delegation can cause <code>ClassCastException</code> when the same class is loaded by two different loaders, and subtle bugs when two versions of a class coexist — the wrong version may be called.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q9: When would you choose ZGC over G1GC, and what are the trade-offs?</div>
+    <div class="qa-answer">
+      <p><strong>Choose ZGC when:</strong></p>
+      <ul>
+        <li>Your service has strict latency SLAs (p99 &lt; 20ms) that G1GC cannot meet due to GC pauses</li>
+        <li>Heap size is very large (>32GB) — G1GC pause times scale with live set size, ZGC pauses are virtually heap-size independent</li>
+        <li>You're on Java 21+ and can use Generational ZGC which dramatically improves throughput</li>
+        <li>High-frequency trading, real-time gaming, media streaming — any application where jitter kills user experience</li>
+      </ul>
+      <p><strong>Trade-offs of ZGC vs G1GC:</strong></p>
+      <ul>
+        <li><strong>CPU overhead</strong>: ZGC load barriers add 5-15% CPU overhead per object reference load. G1GC has lower overhead for the same allocation rate.</li>
+        <li><strong>Throughput</strong>: G1GC typically achieves higher maximum throughput for the same heap. ZGC sacrifices throughput for pause consistency.</li>
+        <li><strong>Memory overhead</strong>: ZGC requires colored pointer support (64-bit only, no compressed OOPs with heap >32GB). Additional GC thread memory.</li>
+        <li><strong>Maturity</strong>: G1GC has been production-hardened since 2012. ZGC production-stable since Java 15, Generational ZGC since Java 21.</li>
+      </ul>
+      <p><strong>Rule of thumb:</strong> Start with G1GC. If p99 GC pauses exceed your SLA budget and you've tuned G1GC reasonably, move to ZGC (Java 21 generational). Always measure with your actual workload — synthetic benchmarks don't predict real-world GC behavior.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q10: What is a safepoint in the JVM, and why do large safepoint pauses matter?</div>
+    <div class="qa-answer">
+      <p>A <strong>safepoint</strong> is a point in bytecode execution where the JVM can safely inspect the state of all threads — stopping them in a consistent state with known stack frame layouts, register contents, and object reference maps. Safepoints are required for GC (to scan thread roots), JIT deoptimization, biased lock revocation, and class redefinition.</p>
+      <p><strong>How safepoints work:</strong> The JVM sets a global flag. All JVM threads periodically check this flag (at method calls, backward branches, etc.). When a thread sees the flag, it stops at the nearest safepoint and waits. The JVM waits for <em>all</em> threads to reach a safepoint (Time To Safepoint, TTSP) before performing the operation. The total pause = TTSP + operation time.</p>
+      <p><strong>Why TTSP matters:</strong> A thread executing a long JIT-compiled loop may not encounter a safepoint check for many milliseconds — making all other threads that already reached their safepoint wait. This is the "safepoint bias" problem in profilers that only sample at safepoints.</p>
+      <p><strong>Detecting safepoint issues:</strong></p>
+      <pre style="background:#0a0a1a;color:#c0c0c0;padding:12px;border-radius:6px;font-size:12px;">
+-Xlog:safepoint                    # Log all safepoint operations
+# Output:
+# [2.345s] Safepoint "G1CollectForAllocation", Time since last: 450123 ns,
+#   Reaching safepoint: 15.2ms    ← TTSP — this is the problem!
+#   At safepoint: 8.1ms           ← actual GC work
+#   Total: 23.3ms                 ← application sees full pause
+
+# TTSP mitigation:
+-XX:+UseCountedLoopSafepoints     # Add safepoint checks in counted loops
+# (or use -XX:LoopStripMiningIter=1 — adds safepoint every loop iteration)
+      </pre>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════
+       SECTION: SUMMARY
+  ════════════════════════════════════════════════════════════════════ -->
+  <h3>Chapter Summary — Key Takeaways</h3>
+  <div class="topic-grid">
+    <div class="topic-card">
+      <h4>🏗️ Architecture</h4>
+      <p>The JVM has six distinct memory regions. Only Heap and Metaspace are GC-managed; Code Cache, Thread Stacks, and Direct Memory are native. Container OOMs are often caused by non-heap memory exceeding container limits.</p>
+    </div>
+    <div class="topic-card">
+      <h4>♻️ GC Selection</h4>
+      <p>Use G1GC as the default. Switch to ZGC when pause SLAs &lt;10ms with heaps >4GB. Always set <code>-Xms == -Xmx</code>. Monitor GC throughput — target >95%. Lower IHOP to 30-35% to prevent G1 Full GC fallback.</p>
+    </div>
+    <div class="topic-card">
+      <h4>🔍 Class Loading</h4>
+      <p>Parent delegation model ensures security and consistency. Breaking it (Tomcat, OSGi) enables version isolation but requires careful handling to avoid ClassCastException. Metaspace leaks from ClassLoader leaks — monitor native memory.</p>
+    </div>
+    <div class="topic-card">
+      <h4>⚡ JIT Compilation</h4>
+      <p>Tiered compilation (T0→T3→T4) balances startup vs. peak performance. Inlining is the most impactful optimization. Deoptimization is expensive — avoid polymorphic code in hot paths. Account for warmup time in deployment strategies.</p>
+    </div>
+    <div class="topic-card">
+      <h4>🔬 Escape Analysis</h4>
+      <p>The JIT can eliminate heap allocations entirely for non-escaping objects via stack allocation and scalar replacement. Preserve escape analysis by keeping object lifetimes local and enabling method inlining on their creating methods.</p>
+    </div>
+    <div class="topic-card">
+      <h4>🔒 Memory Model</h4>
+      <p>All inter-thread visibility requires an explicit HB relationship. <code>volatile</code> provides visibility + ordering (full fence). <code>synchronized</code> provides mutual exclusion + HB at lock boundaries. Absence of HB = undefined behavior on ARM servers.</p>
+    </div>
+  </div>
+
+  <div class="callout-insight">
+    <strong>Interview Insight:</strong> Senior engineers at FAANG are expected to diagnose GC issues from raw GC logs, explain the JMM to junior engineers, and make informed GC selection decisions during system design. Know the difference between G1GC's <em>concurrent marking</em> and a <em>Full GC fallback</em>, understand why <code>volatile</code> is insufficient for compound operations (use <code>AtomicInteger</code>), and always frame JVM tuning decisions in terms of measurable trade-offs (pause time vs. throughput vs. CPU cost).
+  </div>
+
+</section>

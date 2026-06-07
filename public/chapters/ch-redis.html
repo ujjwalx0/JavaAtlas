@@ -1,0 +1,1919 @@
+
+<section id="ch-redis">
+
+  <div class="chapter-header">
+    <h2>Chapter 6: Redis — Architecture, Internals &amp; Production Mastery</h2>
+    <div class="chapter-meta">
+      <span class="badge">Core Infrastructure</span>
+      <span class="badge">Cache &amp; Data Store</span>
+      <span class="badge">Distributed Systems</span>
+      <span class="tag">FAANG Favorite</span>
+      <span class="tag">System Design Essential</span>
+    </div>
+    <p>Redis is arguably the most versatile piece of infrastructure in modern backend systems — used as a cache, message broker, session store, rate limiter, distributed lock, leaderboard engine, and pub/sub system. At FAANG-scale, Redis clusters handle millions of operations per second. Understanding its internals — the single-threaded event loop, data structure encodings, persistence trade-offs, cluster topology — is not optional for senior engineers. This chapter covers every layer from kernel-level I/O to production failure modes.</p>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- 1. ARCHITECTURE                                                      -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <h3>1. Redis Architecture: The Single-Threaded Event Loop</h3>
+
+  <p>Redis processes client commands using a <strong>single main thread</strong> that runs an event loop. This is not a limitation — it is a deliberate design that eliminates lock contention, context switching, and the complexity of multi-threaded data access. The result: sub-millisecond latency at hundreds of thousands of operations per second on a single node.</p>
+
+  <h4>1.1 The Event Loop Internals</h4>
+  <p>Redis uses its own event library called <strong>ae</strong> (a simple event-driven programming library). On Linux, ae uses <code>epoll</code>; on macOS, it uses <code>kqueue</code>; on older systems, <code>select</code>. The event loop multiplexes I/O across thousands of simultaneous client connections without spawning threads per connection.</p>
+
+  <div class="diagram-container">
+    <svg viewBox="0 0 900 580" xmlns="http://www.w3.org/2000/svg" font-family="'Segoe UI', Arial, sans-serif">
+      <defs>
+        <marker id="arrow-r" markerWidth="10" markerHeight="7" refX="10" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#4fc3f7"/>
+        </marker>
+        <marker id="arrow-g" markerWidth="10" markerHeight="7" refX="10" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#81c784"/>
+        </marker>
+        <marker id="arrow-y" markerWidth="10" markerHeight="7" refX="10" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#ffb74d"/>
+        </marker>
+        <linearGradient id="headerGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" style="stop-color:#1565c0;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#0d47a1;stop-opacity:1"/>
+        </linearGradient>
+        <linearGradient id="loopGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" style="stop-color:#1a237e;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#283593;stop-opacity:1"/>
+        </linearGradient>
+      </defs>
+
+      <!-- Background -->
+      <rect width="900" height="580" fill="#0d1117" rx="12"/>
+
+      <!-- Title -->
+      <rect x="0" y="0" width="900" height="44" fill="url(#headerGrad)" rx="12"/>
+      <rect x="0" y="28" width="900" height="16" fill="url(#headerGrad)"/>
+      <text x="450" y="28" fill="white" font-size="15" font-weight="bold" text-anchor="middle">Redis Single-Threaded Event Loop Architecture</text>
+
+      <!-- Kernel / OS Layer -->
+      <rect x="20" y="60" width="860" height="90" fill="#1a1a2e" rx="8" stroke="#4fc3f7" stroke-width="1.5" stroke-dasharray="6,3"/>
+      <text x="38" y="80" fill="#4fc3f7" font-size="11" font-weight="bold">KERNEL / OS</text>
+      <!-- Client sockets -->
+      <rect x="40" y="90" width="80" height="44" fill="#0d47a1" rx="5"/>
+      <text x="80" y="107" fill="white" font-size="10" text-anchor="middle">Client 1</text>
+      <text x="80" y="122" fill="#90caf9" font-size="9" text-anchor="middle">fd:5</text>
+
+      <rect x="140" y="90" width="80" height="44" fill="#0d47a1" rx="5"/>
+      <text x="180" y="107" fill="white" font-size="10" text-anchor="middle">Client 2</text>
+      <text x="180" y="122" fill="#90caf9" font-size="9" text-anchor="middle">fd:6</text>
+
+      <rect x="240" y="90" width="80" height="44" fill="#0d47a1" rx="5"/>
+      <text x="280" y="107" fill="white" font-size="10" text-anchor="middle">Client 3</text>
+      <text x="280" y="122" fill="#90caf9" font-size="9" text-anchor="middle">fd:7</text>
+
+      <rect x="340" y="90" width="80" height="44" fill="#0d47a1" rx="5"/>
+      <text x="380" y="107" fill="white" font-size="10" text-anchor="middle">Client N</text>
+      <text x="380" y="122" fill="#90caf9" font-size="9" text-anchor="middle">fd:N</text>
+
+      <!-- epoll box -->
+      <rect x="470" y="82" width="150" height="56" fill="#1b5e20" rx="8" stroke="#81c784" stroke-width="1.5"/>
+      <text x="545" y="103" fill="#81c784" font-size="12" font-weight="bold" text-anchor="middle">epoll_wait()</text>
+      <text x="545" y="120" fill="#a5d6a7" font-size="10" text-anchor="middle">I/O Multiplexing</text>
+      <text x="545" y="134" fill="#c8e6c9" font-size="9" text-anchor="middle">Returns ready fds</text>
+
+      <!-- Arrows to epoll -->
+      <line x1="420" y1="112" x2="468" y2="112" stroke="#4fc3f7" stroke-width="1.5" marker-end="url(#arrow-r)"/>
+      <text x="440" y="107" fill="#4fc3f7" font-size="8" text-anchor="middle">read events</text>
+
+      <!-- Event Loop main box -->
+      <rect x="180" y="175" width="540" height="200" fill="url(#loopGrad)" rx="10" stroke="#7986cb" stroke-width="2"/>
+      <text x="450" y="200" fill="#9fa8da" font-size="13" font-weight="bold" text-anchor="middle">Redis Main Thread — Event Loop (ae.c)</text>
+
+      <!-- Steps inside event loop -->
+      <rect x="200" y="215" width="120" height="50" fill="#283593" rx="6" stroke="#5c6bc0" stroke-width="1"/>
+      <text x="260" y="236" fill="white" font-size="10" font-weight="bold" text-anchor="middle">1. aeProcessEvents</text>
+      <text x="260" y="252" fill="#b0bec5" font-size="9" text-anchor="middle">Poll I/O, timers</text>
+
+      <rect x="350" y="215" width="120" height="50" fill="#283593" rx="6" stroke="#5c6bc0" stroke-width="1"/>
+      <text x="410" y="236" fill="white" font-size="10" font-weight="bold" text-anchor="middle">2. Read Request</text>
+      <text x="410" y="252" fill="#b0bec5" font-size="9" text-anchor="middle">Parse RESP protocol</text>
+
+      <rect x="500" y="215" width="120" height="50" fill="#283593" rx="6" stroke="#5c6bc0" stroke-width="1"/>
+      <text x="560" y="236" fill="white" font-size="10" font-weight="bold" text-anchor="middle">3. Execute Cmd</text>
+      <text x="560" y="252" fill="#b0bec5" font-size="9" text-anchor="middle">In-memory op</text>
+
+      <rect x="350" y="295" width="120" height="50" fill="#283593" rx="6" stroke="#5c6bc0" stroke-width="1"/>
+      <text x="410" y="316" fill="white" font-size="10" font-weight="bold" text-anchor="middle">4. Write Reply</text>
+      <text x="410" y="332" fill="#b0bec5" font-size="9" text-anchor="middle">Buffer → socket</text>
+
+      <rect x="200" y="295" width="120" height="50" fill="#1a237e" rx="6" stroke="#3949ab" stroke-width="1"/>
+      <text x="260" y="316" fill="#9fa8da" font-size="10" font-weight="bold" text-anchor="middle">5. Timers / Cron</text>
+      <text x="260" y="332" fill="#b0bec5" font-size="9" text-anchor="middle">Expire keys, etc.</text>
+
+      <!-- Arrows inside loop -->
+      <line x1="320" y1="240" x2="348" y2="240" stroke="#81c784" stroke-width="1.5" marker-end="url(#arrow-g)"/>
+      <line x1="470" y1="240" x2="498" y2="240" stroke="#81c784" stroke-width="1.5" marker-end="url(#arrow-g)"/>
+      <line x1="560" y1="265" x2="560" y2="290" stroke="#81c784" stroke-width="1.5"/>
+      <line x1="560" y1="290" x2="472" y2="320" stroke="#81c784" stroke-width="1.5" marker-end="url(#arrow-g)"/>
+      <line x1="350" y1="320" x2="322" y2="320" stroke="#81c784" stroke-width="1.5" marker-end="url(#arrow-g)"/>
+      <line x1="260" y1="295" x2="260" y2="267" stroke="#81c784" stroke-width="1.5" marker-end="url(#arrow-g)"/>
+
+      <!-- From epoll to event loop -->
+      <line x1="545" y1="138" x2="450" y2="173" stroke="#ffb74d" stroke-width="2" marker-end="url(#arrow-y)"/>
+      <text x="530" y="158" fill="#ffb74d" font-size="9">ready events</text>
+
+      <!-- Background threads box -->
+      <rect x="20" y="400" width="400" height="130" fill="#1a1a2e" rx="8" stroke="#ff8f00" stroke-width="1.5" stroke-dasharray="5,3"/>
+      <text x="38" y="420" fill="#ffb74d" font-size="11" font-weight="bold">Background Threads (Redis 4.0+)</text>
+      <rect x="40" y="430" width="110" height="44" fill="#3e2723" rx="5" stroke="#ff8f00" stroke-width="1"/>
+      <text x="95" y="448" fill="#ffcc80" font-size="10" text-anchor="middle">BIO Thread 1</text>
+      <text x="95" y="463" fill="#ffe0b2" font-size="9" text-anchor="middle">Close file / fd</text>
+      <rect x="165" y="430" width="110" height="44" fill="#3e2723" rx="5" stroke="#ff8f00" stroke-width="1"/>
+      <text x="220" y="448" fill="#ffcc80" font-size="10" text-anchor="middle">BIO Thread 2</text>
+      <text x="220" y="463" fill="#ffe0b2" font-size="9" text-anchor="middle">AOF fsync</text>
+      <rect x="290" y="430" width="110" height="44" fill="#3e2723" rx="5" stroke="#ff8f00" stroke-width="1"/>
+      <text x="345" y="448" fill="#ffcc80" font-size="10" text-anchor="middle">BIO Thread 3</text>
+      <text x="345" y="463" fill="#ffe0b2" font-size="9" text-anchor="middle">Lazy free</text>
+      <text x="220" y="510" fill="#ff8f00" font-size="9" text-anchor="middle">⚠ Only for I/O &amp; GC — NOT for command processing</text>
+      <text x="220" y="525" fill="#ff8f00" font-size="9" text-anchor="middle">Redis 6.0+ added threaded I/O for send/recv</text>
+
+      <!-- Memory box -->
+      <rect x="460" y="400" width="420" height="130" fill="#1a1a2e" rx="8" stroke="#ce93d8" stroke-width="1.5" stroke-dasharray="5,3"/>
+      <text x="478" y="420" fill="#ce93d8" font-size="11" font-weight="bold">In-Memory Data Store</text>
+      <rect x="480" y="430" width="100" height="36" fill="#4a148c" rx="5"/>
+      <text x="530" y="449" fill="white" font-size="10" text-anchor="middle">Dict (HT)</text>
+      <text x="530" y="462" fill="#e1bee7" font-size="8" text-anchor="middle">Key space</text>
+      <rect x="595" y="430" width="100" height="36" fill="#4a148c" rx="5"/>
+      <text x="645" y="449" fill="white" font-size="10" text-anchor="middle">Expires Dict</text>
+      <text x="645" y="462" fill="#e1bee7" font-size="8" text-anchor="middle">TTL tracking</text>
+      <rect x="710" y="430" width="100" height="36" fill="#4a148c" rx="5"/>
+      <text x="760" y="449" fill="white" font-size="10" text-anchor="middle">jemalloc</text>
+      <text x="760" y="462" fill="#e1bee7" font-size="8" text-anchor="middle">Memory alloc</text>
+      <text x="670" y="505" fill="#ce93d8" font-size="9" text-anchor="middle">All data lives in RAM — O(1) avg access via hash table</text>
+      <text x="670" y="520" fill="#ce93d8" font-size="9" text-anchor="middle">Expired keys: lazy + active expiry strategies</text>
+
+      <!-- Main loop to memory -->
+      <line x1="560" y1="375" x2="670" y2="398" stroke="#ce93d8" stroke-width="1.5" stroke-dasharray="4,2" marker-end="url(#arrow-y)"/>
+      <text x="650" y="390" fill="#ce93d8" font-size="9">read/write</text>
+    </svg>
+  </div>
+
+  <h4>1.2 Why Single-Thread Is Fast</h4>
+  <div class="topic-grid">
+    <div class="topic-card">
+      <h4>No Lock Contention</h4>
+      <p>Multi-threaded systems spend significant CPU time on mutex acquisition, spinlocks, and cache-line invalidation. Redis skips all of this — there is one thread, one owner of data.</p>
+    </div>
+    <div class="topic-card">
+      <h4>CPU Cache Efficiency</h4>
+      <p>A single thread's working set stays hot in L1/L2 cache. Multi-threaded programs thrash the cache as threads context-switch and each reload data into their own cache lines.</p>
+    </div>
+    <div class="topic-card">
+      <h4>No Context Switching</h4>
+      <p>Linux context switches cost ~1–10µs. Serving 100K ops/sec with thread-per-connection would mean massive context-switch overhead. epoll lets one thread handle 10K+ connections.</p>
+    </div>
+    <div class="topic-card">
+      <h4>Memory Operations</h4>
+      <p>Operations on RAM-resident data structures (hash tables, skip lists) complete in nanoseconds. The bottleneck is network I/O, not computation — so threading wouldn't help.</p>
+    </div>
+  </div>
+
+  <div class="callout-insight">
+    <strong>Redis 6.0 Threaded I/O:</strong> Redis 6.0 introduced optional multi-threaded I/O for <em>reading/writing to sockets</em> (not command execution). Command processing remains single-threaded. Enable with <code>io-threads 4</code>. This improves throughput when network I/O is the bottleneck (high bandwidth, many concurrent connections).
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- 2. DATA STRUCTURES                                                   -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <h3>2. Redis Data Structures: Encodings &amp; Internals</h3>
+
+  <p>Redis implements each logical data type using multiple internal <strong>encodings</strong> selected based on the collection size and element type. Compact encodings (listpack, intset, ziplist) save memory for small datasets; as they grow, Redis <em>upgrades</em> to more performant structures automatically.</p>
+
+  <h4>2.1 String — SDS (Simple Dynamic String)</h4>
+  <p>Redis strings are not C strings. They are backed by <strong>SDS</strong> — a struct that tracks length, free space, and buf[]. This gives O(1) <code>STRLEN</code>, safe binary storage, and no buffer overflow risks. Internally, small integers (0–9999) are stored as integer objects; short strings use <code>embstr</code> (single allocation &lt;44 bytes); longer strings use <code>raw</code> SDS.</p>
+
+  <div class="code-block">
+    <div class="code-label">C — SDS Structure (simplified)</div>
+    <pre>
+struct sdshdr {
+    int len;       // used length — O(1) STRLEN
+    int free;      // free space — avoids realloc on append
+    char buf[];    // actual bytes (binary safe)
+};
+// Encoding selection:
+// OBJ_ENCODING_INT    — value fits in long (stored as pointer cast)
+// OBJ_ENCODING_EMBSTR — len &lt;= 44 bytes (single alloc with robj)
+// OBJ_ENCODING_RAW    — len > 44 bytes (two separate allocations)
+    </pre>
+  </div>
+
+  <h4>2.2 List — Listpack / Quicklist</h4>
+  <p>Redis 7.0+ uses <strong>listpack</strong> for small lists (replacing ziplist). For larger lists, it uses <strong>quicklist</strong> — a doubly-linked list of listpack nodes. Each quicklist node holds a compact listpack chunk, giving a good balance between memory locality and insertion performance. <code>LPUSH</code>/<code>RPUSH</code> are O(1). <code>LINDEX</code> is O(n).</p>
+
+  <div class="code-block">
+    <div class="code-label">Redis Config — List Encoding Thresholds</div>
+    <pre>
+list-max-listpack-size  128    # max elements per listpack node
+list-max-ziplist-size  128    # (legacy name, same config)
+# When a list exceeds these thresholds, quicklist node splits
+# quicklist-node → listpack → quicklist-node → listpack → ...
+    </pre>
+  </div>
+
+  <h4>2.3 Hash — Listpack / Hashtable</h4>
+  <p>Small hashes (&lt;128 fields, field values &lt;64 bytes) use <strong>listpack</strong>: a contiguous memory block storing key-value pairs sequentially. Linear search is acceptable at this size and memory savings are significant. Beyond the threshold, Redis upgrades to a proper <strong>hashtable</strong> (dict) with O(1) average access. The dict uses incremental rehashing to avoid blocking: it maintains two hash tables and migrates buckets lazily during each operation.</p>
+
+  <h4>2.4 Set — Intset / Listpack / Hashtable</h4>
+  <p>If all elements are integers and count &lt;512, Redis uses <strong>intset</strong>: a sorted array of integers with binary search (O(log n)). This is extremely memory-efficient. For small mixed sets, listpack is used. Large sets upgrade to hashtable for O(1) operations. SADD, SISMEMBER, SREM are all O(1) amortized on hashtable sets.</p>
+
+  <h4>2.5 Sorted Set — Listpack / Skiplist + Hashtable</h4>
+  <p>The sorted set is Redis's most sophisticated data structure. For small sorted sets (&lt;128 members, values &lt;64 bytes), it uses listpack. For larger sets, it maintains both a <strong>skiplist</strong> (for ordered range queries like ZRANGE, ZRANK) and a <strong>hashtable</strong> (for O(1) score lookups by member). This dual representation costs extra memory but delivers O(log n) range operations and O(1) member lookups simultaneously.</p>
+
+  <div class="callout-insight">
+    <strong>Why Skiplist over B-Tree?</strong> Redis chose skiplist because: (1) range operations are simple to implement with forward pointers, (2) insertion/deletion are O(log n) without rotations, (3) lock-free implementations are easier, (4) simpler to implement and debug. The skip list's randomized structure gives O(log n) expected performance matching balanced BSTs without complex rebalancing.
+  </div>
+
+  <h4>2.6 Bitmap, HyperLogLog, Stream</h4>
+  <div class="three-col">
+    <div>
+      <h4>Bitmap</h4>
+      <p>Stored as a string — SETBIT/GETBIT manipulate individual bits. Extremely space-efficient for boolean tracking (user activity, feature flags). 10M users = 1.25MB. Operations like BITCOUNT, BITOP are provided natively.</p>
+    </div>
+    <div>
+      <h4>HyperLogLog</h4>
+      <p>Probabilistic cardinality estimation with O(1) space (~12KB max, regardless of cardinality). PFADD/PFCOUNT. ~0.81% standard error. Used for unique visitor counts where exact counts aren't needed. Internally uses 16,384 buckets.</p>
+    </div>
+    <div>
+      <h4>Stream</h4>
+      <p>Append-only log structure (Redis 5.0+). Supports consumer groups, message ACK, PEL (pending entry list). Internally a radix tree of listpacks, keyed by entry ID (timestamp-sequence). XADD is O(1), XRANGE is O(n). Designed for event sourcing and message queuing.</p>
+    </div>
+  </div>
+
+  <div class="comparison-table">
+    <table>
+      <thead>
+        <tr>
+          <th>Data Type</th>
+          <th>Small Encoding</th>
+          <th>Large Encoding</th>
+          <th>Threshold</th>
+          <th>Key Operations</th>
+          <th>Use Case</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>String</strong></td>
+          <td>int / embstr</td>
+          <td>raw SDS</td>
+          <td>44 bytes</td>
+          <td>GET/SET, INCR, APPEND</td>
+          <td>Cache, counters, sessions</td>
+        </tr>
+        <tr>
+          <td><strong>List</strong></td>
+          <td>listpack</td>
+          <td>quicklist</td>
+          <td>128 elements / 64 bytes</td>
+          <td>LPUSH, RPOP, LRANGE</td>
+          <td>Queues, activity feeds</td>
+        </tr>
+        <tr>
+          <td><strong>Hash</strong></td>
+          <td>listpack</td>
+          <td>hashtable (dict)</td>
+          <td>128 fields / 64 bytes</td>
+          <td>HSET, HGET, HMGET</td>
+          <td>Object storage, counters</td>
+        </tr>
+        <tr>
+          <td><strong>Set</strong></td>
+          <td>intset / listpack</td>
+          <td>hashtable</td>
+          <td>512 integers / 128 elems</td>
+          <td>SADD, SISMEMBER, SUNION</td>
+          <td>Tags, unique tracking</td>
+        </tr>
+        <tr>
+          <td><strong>Sorted Set</strong></td>
+          <td>listpack</td>
+          <td>skiplist + hashtable</td>
+          <td>128 members / 64 bytes</td>
+          <td>ZADD, ZRANGE, ZRANK</td>
+          <td>Leaderboards, rate limits</td>
+        </tr>
+        <tr>
+          <td><strong>Bitmap</strong></td>
+          <td colspan="2">String (bit array)</td>
+          <td>512MB max</td>
+          <td>SETBIT, BITCOUNT, BITOP</td>
+          <td>User flags, presence</td>
+        </tr>
+        <tr>
+          <td><strong>HyperLogLog</strong></td>
+          <td colspan="2">Sparse / Dense bitset</td>
+          <td>12KB max</td>
+          <td>PFADD, PFCOUNT, PFMERGE</td>
+          <td>Unique counts</td>
+        </tr>
+        <tr>
+          <td><strong>Stream</strong></td>
+          <td colspan="2">Radix tree of listpacks</td>
+          <td>Per entry listpack</td>
+          <td>XADD, XREAD, XACK</td>
+          <td>Event log, MQ</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- 3. PERSISTENCE                                                       -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <h3>3. Persistence: RDB, AOF &amp; Hybrid</h3>
+
+  <p>Redis offers three persistence mechanisms. Understanding the trade-offs is critical for production deployments and a frequent interview topic.</p>
+
+  <h4>3.1 RDB — Point-in-Time Snapshots</h4>
+  <p>RDB creates a binary snapshot of the in-memory dataset at a point in time. The snapshot is written to a <code>.rdb</code> file. Triggering happens via <code>BGSAVE</code> (background save) or configured automatically (<code>save 900 1</code> = save after 900s if at least 1 key changed).</p>
+
+  <p><strong>BGSAVE Mechanism:</strong> Redis calls <code>fork()</code> to create a child process. The child writes the current dataset to disk while the parent continues serving requests. Linux's <strong>copy-on-write (CoW)</strong> semantics mean memory pages are shared between parent and child until either modifies them — at which point the OS duplicates only the modified page. This means forking is initially very cheap.</p>
+
+  <div class="callout-warning">
+    <strong>Fork Latency:</strong> <code>fork()</code> itself takes ~20ms per GB of memory on Linux (even with CoW, the OS must copy page table entries). A 50GB Redis instance can have a 1-second pause during BGSAVE initiation. Monitor <code>latest_fork_usec</code> in <code>INFO stats</code>. Use transparent huge pages (THP) OFF to reduce fork time.
+  </div>
+
+  <h4>3.2 AOF — Append-Only File</h4>
+  <p>AOF logs every write command received by the server in Redis protocol format. On restart, Redis replays the AOF to reconstruct state. The <code>fsync</code> policy controls durability vs. performance:</p>
+
+  <div class="comparison-table">
+    <table>
+      <thead>
+        <tr>
+          <th>fsync Policy</th>
+          <th>Behavior</th>
+          <th>Max Data Loss</th>
+          <th>Performance Impact</th>
+          <th>Use When</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>always</code></td>
+          <td>fsync after every command</td>
+          <td>~0 (1 command)</td>
+          <td>Severe — 100s of ops/sec</td>
+          <td>Financial transactions (rarely used)</td>
+        </tr>
+        <tr>
+          <td><code>everysec</code> (default)</td>
+          <td>fsync in background every 1s</td>
+          <td>Up to 1 second</td>
+          <td>Minimal — ~100K ops/sec</td>
+          <td>Most production workloads</td>
+        </tr>
+        <tr>
+          <td><code>no</code></td>
+          <td>Let OS flush when it wants</td>
+          <td>Up to 30s (OS buffer)</td>
+          <td>None</td>
+          <td>Cache-only (data loss acceptable)</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h4>3.3 AOF Rewrite</h4>
+  <p>Over time, AOF grows unboundedly (e.g., INCR x 1,000,000 times = 1M entries). AOF rewrite compacts this by writing the minimal set of commands to represent current state (<code>SET x 1000000</code>). Redis forks a child for rewrite, and the parent buffers new writes in an <strong>AOF rewrite buffer</strong>. When the child finishes, the buffer is appended and the new AOF atomically replaces the old one.</p>
+
+  <h4>3.4 Hybrid Persistence (Redis 4.0+)</h4>
+  <p>Enabled via <code>aof-use-rdb-preamble yes</code>. When AOF rewrite runs, Redis writes an RDB snapshot as the AOF header, followed by incremental AOF commands since the snapshot. This gives fast startup (RDB load speed) with minimal data loss (AOF guarantees). This is the recommended production configuration.</p>
+
+  <div class="diagram-container">
+    <svg viewBox="0 0 900 420" xmlns="http://www.w3.org/2000/svg" font-family="'Segoe UI', Arial, sans-serif">
+      <defs>
+        <marker id="arr1" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 9 3.5, 0 7" fill="#4fc3f7"/>
+        </marker>
+        <marker id="arr2" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 9 3.5, 0 7" fill="#81c784"/>
+        </marker>
+        <marker id="arr3" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 9 3.5, 0 7" fill="#ce93d8"/>
+        </marker>
+      </defs>
+      <rect width="900" height="420" fill="#0d1117" rx="12"/>
+
+      <!-- Title -->
+      <rect x="0" y="0" width="900" height="40" fill="#1565c0" rx="12"/>
+      <rect x="0" y="26" width="900" height="14" fill="#1565c0"/>
+      <text x="450" y="25" fill="white" font-size="14" font-weight="bold" text-anchor="middle">RDB vs AOF vs Hybrid Persistence Flow</text>
+
+      <!-- RDB Column -->
+      <rect x="20" y="55" width="260" height="340" fill="#1a1a2e" rx="8" stroke="#4fc3f7" stroke-width="1.5"/>
+      <rect x="20" y="55" width="260" height="34" fill="#0d47a1" rx="8"/>
+      <rect x="20" y="76" width="260" height="13" fill="#0d47a1"/>
+      <text x="150" y="77" fill="white" font-size="13" font-weight="bold" text-anchor="middle">RDB Snapshot</text>
+
+      <rect x="40" y="103" width="100" height="38" fill="#283593" rx="5"/>
+      <text x="90" y="117" fill="white" font-size="10" text-anchor="middle">Write Command</text>
+      <text x="90" y="130" fill="#90caf9" font-size="9" text-anchor="middle">SET foo bar</text>
+
+      <line x1="90" y1="141" x2="90" y2="160" stroke="#4fc3f7" stroke-width="1.5" marker-end="url(#arr1)"/>
+
+      <rect x="40" y="160" width="220" height="38" fill="#283593" rx="5"/>
+      <text x="150" y="178" fill="white" font-size="10" text-anchor="middle">Serve from Memory (no log)</text>
+
+      <line x1="150" y1="198" x2="150" y2="218" stroke="#4fc3f7" stroke-width="1.5" marker-end="url(#arr1)"/>
+
+      <rect x="40" y="218" width="220" height="38" fill="#1b5e20" rx="5"/>
+      <text x="150" y="233" fill="#81c784" font-size="10" text-anchor="middle">BGSAVE trigger</text>
+      <text x="150" y="248" fill="#a5d6a7" font-size="9" text-anchor="middle">(manual or config-based)</text>
+
+      <line x1="150" y1="256" x2="150" y2="274" stroke="#4fc3f7" stroke-width="1.5" marker-end="url(#arr1)"/>
+
+      <rect x="40" y="274" width="220" height="38" fill="#283593" rx="5"/>
+      <text x="150" y="289" fill="white" font-size="10" text-anchor="middle">fork() → child process</text>
+      <text x="150" y="304" fill="#90caf9" font-size="9" text-anchor="middle">CoW — parent continues</text>
+
+      <line x1="150" y1="312" x2="150" y2="330" stroke="#4fc3f7" stroke-width="1.5" marker-end="url(#arr1)"/>
+
+      <rect x="40" y="330" width="220" height="38" fill="#0d47a1" rx="5"/>
+      <text x="150" y="348" fill="white" font-size="10" text-anchor="middle">Write dump.rdb atomically</text>
+      <text x="150" y="362" fill="#90caf9" font-size="9" text-anchor="middle">rename() temp → dump.rdb</text>
+
+      <!-- AOF Column -->
+      <rect x="320" y="55" width="260" height="340" fill="#1a1a2e" rx="8" stroke="#81c784" stroke-width="1.5"/>
+      <rect x="320" y="55" width="260" height="34" fill="#1b5e20" rx="8"/>
+      <rect x="320" y="76" width="260" height="13" fill="#1b5e20"/>
+      <text x="450" y="77" fill="white" font-size="13" font-weight="bold" text-anchor="middle">AOF (Append-Only File)</text>
+
+      <rect x="340" y="103" width="100" height="38" fill="#1b5e20" rx="5"/>
+      <text x="390" y="117" fill="white" font-size="10" text-anchor="middle">Write Command</text>
+      <text x="390" y="130" fill="#a5d6a7" font-size="9" text-anchor="middle">SET foo bar</text>
+
+      <line x1="390" y1="141" x2="390" y2="160" stroke="#81c784" stroke-width="1.5" marker-end="url(#arr2)"/>
+
+      <rect x="340" y="160" width="220" height="38" fill="#1b5e20" rx="5"/>
+      <text x="450" y="178" fill="#a5d6a7" font-size="10" text-anchor="middle">Append to AOF buffer</text>
+      <text x="450" y="193" fill="#c8e6c9" font-size="9" text-anchor="middle">in-memory write buffer</text>
+
+      <line x1="450" y1="198" x2="450" y2="218" stroke="#81c784" stroke-width="1.5" marker-end="url(#arr2)"/>
+
+      <rect x="340" y="218" width="220" height="38" fill="#2e7d32" rx="5"/>
+      <text x="450" y="233" fill="white" font-size="10" text-anchor="middle">fsync (everysec policy)</text>
+      <text x="450" y="248" fill="#c8e6c9" font-size="9" text-anchor="middle">BIO thread flushes every 1s</text>
+
+      <line x1="450" y1="256" x2="450" y2="274" stroke="#81c784" stroke-width="1.5" marker-end="url(#arr2)"/>
+
+      <rect x="340" y="274" width="220" height="38" fill="#1b5e20" rx="5"/>
+      <text x="450" y="289" fill="white" font-size="10" text-anchor="middle">AOF Rewrite (BGREWRITEAOF)</text>
+      <text x="450" y="304" fill="#a5d6a7" font-size="9" text-anchor="middle">fork() → compact commands</text>
+
+      <line x1="450" y1="312" x2="450" y2="330" stroke="#81c784" stroke-width="1.5" marker-end="url(#arr2)"/>
+
+      <rect x="340" y="330" width="220" height="38" fill="#1b5e20" rx="5"/>
+      <text x="450" y="348" fill="white" font-size="10" text-anchor="middle">appendonly.aof persisted</text>
+      <text x="450" y="362" fill="#a5d6a7" font-size="9" text-anchor="middle">Replay on restart</text>
+
+      <!-- Hybrid Column -->
+      <rect x="620" y="55" width="260" height="340" fill="#1a1a2e" rx="8" stroke="#ce93d8" stroke-width="1.5"/>
+      <rect x="620" y="55" width="260" height="34" fill="#4a148c" rx="8"/>
+      <rect x="620" y="76" width="260" height="13" fill="#4a148c"/>
+      <text x="750" y="77" fill="white" font-size="13" font-weight="bold" text-anchor="middle">Hybrid (RDB + AOF)</text>
+
+      <rect x="640" y="103" width="220" height="38" fill="#4a148c" rx="5"/>
+      <text x="750" y="121" fill="white" font-size="10" text-anchor="middle">aof-use-rdb-preamble yes</text>
+
+      <line x1="750" y1="141" x2="750" y2="160" stroke="#ce93d8" stroke-width="1.5" marker-end="url(#arr3)"/>
+
+      <rect x="640" y="160" width="220" height="38" fill="#4a148c" rx="5"/>
+      <text x="750" y="175" fill="#e1bee7" font-size="10" text-anchor="middle">AOF Rewrite triggered</text>
+      <text x="750" y="190" fill="#ce93d8" font-size="9" text-anchor="middle">fork child process</text>
+
+      <line x1="750" y1="198" x2="750" y2="218" stroke="#ce93d8" stroke-width="1.5" marker-end="url(#arr3)"/>
+
+      <rect x="640" y="218" width="220" height="55" fill="#283593" rx="5"/>
+      <text x="750" y="235" fill="white" font-size="10" font-weight="bold" text-anchor="middle">AOF File Structure</text>
+      <rect x="650" y="244" width="95" height="22" fill="#0d47a1" rx="3"/>
+      <text x="697" y="258" fill="white" font-size="9" text-anchor="middle">RDB Header</text>
+      <rect x="755" y="244" width="95" height="22" fill="#1b5e20" rx="3"/>
+      <text x="802" y="258" fill="white" font-size="9" text-anchor="middle">AOF Commands</text>
+
+      <line x1="750" y1="273" x2="750" y2="293" stroke="#ce93d8" stroke-width="1.5" marker-end="url(#arr3)"/>
+
+      <rect x="640" y="293" width="220" height="38" fill="#4a148c" rx="5"/>
+      <text x="750" y="308" fill="#e1bee7" font-size="10" text-anchor="middle">Fast restart (RDB load)</text>
+      <text x="750" y="323" fill="#ce93d8" font-size="9" text-anchor="middle">Replay only recent AOF tail</text>
+
+      <line x1="750" y1="331" x2="750" y2="348" stroke="#ce93d8" stroke-width="1.5" marker-end="url(#arr3)"/>
+
+      <rect x="640" y="348" width="220" height="38" fill="#4a148c" rx="5"/>
+      <text x="750" y="363" fill="white" font-size="10" font-weight="bold" text-anchor="middle">✓ Best of Both Worlds</text>
+      <text x="750" y="378" fill="#e1bee7" font-size="9" text-anchor="middle">Recommended for production</text>
+    </svg>
+  </div>
+
+  <div class="comparison-table">
+    <table>
+      <thead>
+        <tr>
+          <th>Property</th>
+          <th>RDB</th>
+          <th>AOF (everysec)</th>
+          <th>Hybrid</th>
+          <th>No Persistence</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Max Data Loss</strong></td>
+          <td>Minutes (last snapshot)</td>
+          <td>~1 second</td>
+          <td>~1 second (AOF tail)</td>
+          <td>All data</td>
+        </tr>
+        <tr>
+          <td><strong>Restart Speed</strong></td>
+          <td>Fast (binary load)</td>
+          <td>Slow (replay all commands)</td>
+          <td>Fast (RDB + short AOF tail)</td>
+          <td>Instant (empty)</td>
+        </tr>
+        <tr>
+          <td><strong>File Size</strong></td>
+          <td>Compact binary</td>
+          <td>Large (grows over time)</td>
+          <td>Moderate (after rewrite)</td>
+          <td>N/A</td>
+        </tr>
+        <tr>
+          <td><strong>Write Performance</strong></td>
+          <td>Best (no per-op overhead)</td>
+          <td>Good (1s fsync)</td>
+          <td>Good</td>
+          <td>Best</td>
+        </tr>
+        <tr>
+          <td><strong>Durability</strong></td>
+          <td>Low</td>
+          <td>High</td>
+          <td>High</td>
+          <td>None</td>
+        </tr>
+        <tr>
+          <td><strong>Recommended For</strong></td>
+          <td>Backup, cache-heavy</td>
+          <td>High durability needs</td>
+          <td>Most production</td>
+          <td>Pure cache only</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- 4. REPLICATION                                                        -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <h3>4. Replication: PSYNC, Replica Lag &amp; Internals</h3>
+
+  <p>Redis uses <strong>asynchronous replication</strong>. The primary processes writes and propagates them to replicas asynchronously — it does not wait for replica acknowledgment before responding to clients. This gives high write throughput but means replicas can be slightly behind.</p>
+
+  <h4>4.1 Replication Handshake &amp; PSYNC</h4>
+  <div class="step-flow">
+    <div>1. Replica sends <code>REPLCONF listening-port &lt;port></code> and <code>REPLCONF capa psync2</code></div>
+    <div>2. Replica sends <code>PSYNC &lt;replicationID> &lt;offset></code></div>
+    <div>3. Primary checks: is replicationID mine? Is offset within the backlog buffer?</div>
+    <div>4a. <strong>Partial Resync:</strong> If yes → send only the delta from <code>offset</code> via replication backlog</div>
+    <div>4b. <strong>Full Resync:</strong> If no → BGSAVE, send RDB, then stream accumulated commands</div>
+    <div>5. Replica applies RDB + command stream, enters <em>online replication</em> mode</div>
+  </div>
+
+  <p>The <strong>replication backlog</strong> is a circular buffer (default 1MB, config: <code>repl-backlog-size</code>). It stores the most recent write commands. If a replica disconnects briefly and reconnects, partial resync uses this buffer. If the replica was offline long enough that its offset is no longer in the backlog, a full resync is required (expensive — new RDB).</p>
+
+  <h4>4.2 Replication ID &amp; Replica Chaining</h4>
+  <p>Each primary has a <strong>replication ID</strong> (40-byte hex string). When a replica is promoted to primary, it generates a new replication ID but keeps the old one as <code>replid2</code> with its last offset. This allows other replicas (that were replicating from the old primary) to perform partial resync with the new primary if their offsets fall within what the new primary has buffered — avoiding expensive full resyncs after failover.</p>
+
+  <div class="code-block">
+    <div class="code-label">Redis CLI — Replication Status</div>
+    <pre>
+127.0.0.1:6379> INFO replication
+# Replication
+role:master
+connected_slaves:2
+slave0:ip=10.0.0.2,port=6380,state=online,offset=123456,lag=0
+slave1:ip=10.0.0.3,port=6381,state=online,offset=123400,lag=1
+master_replid:f1b5a2c3d4e5...
+master_replid2:0000000000000000000000000000000000000000
+master_repl_offset:123456
+repl_backlog_size:1048576
+repl_backlog_first_byte_offset:1
+repl_backlog_histlen:123456
+    </pre>
+  </div>
+
+  <div class="callout-warning">
+    <strong>Replica Lag &amp; Data Loss:</strong> With async replication, if the primary crashes before replicas catch up, writes since the last replication offset are lost. Use <code>min-replicas-to-write 1</code> and <code>min-replicas-max-lag 10</code> to make the primary refuse writes if no replica is within 10 seconds of being caught up — trading availability for durability.
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- 5. SENTINEL                                                          -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <h3>5. Redis Sentinel: High Availability &amp; Automatic Failover</h3>
+
+  <p>Redis Sentinel is a distributed system that monitors Redis instances, notifies of failures, and performs automatic failover. Sentinels form a quorum-based consensus system to prevent split-brain scenarios.</p>
+
+  <h4>5.1 Sentinel Concepts</h4>
+  <div class="two-col">
+    <div>
+      <h4>Subjective Down (SDOWN)</h4>
+      <p>A single Sentinel decides a Redis instance is down based on its own <code>PING</code> timeout. This is a local, unilateral decision. SDOWN alone is not sufficient to trigger failover.</p>
+      <h4>Objective Down (ODOWN)</h4>
+      <p>When enough Sentinels (≥ quorum) agree that a primary is SDOWN, it is declared ODOWN. Only then is failover triggered. Quorum is configured per Sentinel (typically majority of Sentinels).</p>
+    </div>
+    <div>
+      <h4>Leader Election</h4>
+      <p>Before failover, Sentinels elect a leader using a Raft-like algorithm. The leader Sentinel performs the failover: it picks the best replica (lowest slave_priority, most up-to-date offset, lowest run-ID), promotes it to primary, and reconfigures other replicas and clients.</p>
+      <h4>Client Reconfiguration</h4>
+      <p>After failover, Sentinels publish the new primary address. Clients using Sentinel-aware drivers (Jedis, Lettuce) query Sentinel for the current primary address on startup and on connection failures.</p>
+    </div>
+  </div>
+
+  <div class="diagram-container">
+    <svg viewBox="0 0 860 500" xmlns="http://www.w3.org/2000/svg" font-family="'Segoe UI', Arial, sans-serif">
+      <defs>
+        <marker id="sarr" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 9 3.5, 0 7" fill="#ffb74d"/>
+        </marker>
+        <marker id="garr" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 9 3.5, 0 7" fill="#81c784"/>
+        </marker>
+        <marker id="rarr" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 9 3.5, 0 7" fill="#ef5350"/>
+        </marker>
+      </defs>
+      <rect width="860" height="500" fill="#0d1117" rx="12"/>
+      <rect x="0" y="0" width="860" height="40" fill="#1565c0" rx="12"/>
+      <rect x="0" y="26" width="860" height="14" fill="#1565c0"/>
+      <text x="430" y="26" fill="white" font-size="14" font-weight="bold" text-anchor="middle">Redis Sentinel Automatic Failover Flow</text>
+
+      <!-- Before Failover -->
+      <text x="170" y="65" fill="#9fa8da" font-size="12" font-weight="bold" text-anchor="middle">NORMAL STATE</text>
+
+      <!-- Primary -->
+      <rect x="90" y="80" width="160" height="60" fill="#1b5e20" rx="8" stroke="#81c784" stroke-width="2"/>
+      <text x="170" y="105" fill="white" font-size="13" font-weight="bold" text-anchor="middle">Primary</text>
+      <text x="170" y="125" fill="#a5d6a7" font-size="10" text-anchor="middle">:6379 — ACTIVE</text>
+
+      <!-- Replica 1 -->
+      <rect x="20" y="190" width="140" height="50" fill="#283593" rx="6" stroke="#5c6bc0" stroke-width="1.5"/>
+      <text x="90" y="212" fill="white" font-size="11" text-anchor="middle">Replica 1</text>
+      <text x="90" y="228" fill="#90caf9" font-size="9" text-anchor="middle">:6380 offset:N</text>
+
+      <!-- Replica 2 -->
+      <rect x="190" y="190" width="140" height="50" fill="#283593" rx="6" stroke="#5c6bc0" stroke-width="1.5"/>
+      <text x="260" y="212" fill="white" font-size="11" text-anchor="middle">Replica 2</text>
+      <text x="260" y="228" fill="#90caf9" font-size="9" text-anchor="middle">:6381 offset:N-5</text>
+
+      <!-- Async replication arrows -->
+      <line x1="130" y1="140" x2="90" y2="190" stroke="#81c784" stroke-width="1.5" marker-end="url(#garr)"/>
+      <line x1="200" y1="140" x2="260" y2="190" stroke="#81c784" stroke-width="1.5" marker-end="url(#garr)"/>
+      <text x="150" y="170" fill="#81c784" font-size="9">async repl</text>
+
+      <!-- Sentinels -->
+      <rect x="20" y="290" width="100" height="45" fill="#4a148c" rx="6" stroke="#ce93d8" stroke-width="1.5"/>
+      <text x="70" y="308" fill="white" font-size="11" font-weight="bold" text-anchor="middle">Sentinel 1</text>
+      <text x="70" y="323" fill="#e1bee7" font-size="9" text-anchor="middle">Leader elected</text>
+
+      <rect x="140" y="290" width="100" height="45" fill="#4a148c" rx="6" stroke="#ce93d8" stroke-width="1"/>
+      <text x="190" y="312" fill="white" font-size="11" text-anchor="middle">Sentinel 2</text>
+
+      <rect x="260" y="290" width="100" height="45" fill="#4a148c" rx="6" stroke="#ce93d8" stroke-width="1"/>
+      <text x="310" y="312" fill="white" font-size="11" text-anchor="middle">Sentinel 3</text>
+
+      <!-- Sentinel monitoring -->
+      <line x1="70" y1="290" x2="115" y2="145" stroke="#ce93d8" stroke-width="1" stroke-dasharray="4,3"/>
+      <line x1="190" y1="290" x2="170" y2="143" stroke="#ce93d8" stroke-width="1" stroke-dasharray="4,3"/>
+      <line x1="310" y1="290" x2="225" y2="145" stroke="#ce93d8" stroke-width="1" stroke-dasharray="4,3"/>
+      <text x="155" y="275" fill="#ce93d8" font-size="9" text-anchor="middle">PING monitoring</text>
+
+      <!-- Vertical divider -->
+      <line x1="420" y1="55" x2="420" y2="490" stroke="#37474f" stroke-width="1.5" stroke-dasharray="8,4"/>
+
+      <!-- After Failover -->
+      <text x="640" y="65" fill="#ef9a9a" font-size="12" font-weight="bold" text-anchor="middle">FAILOVER STATE</text>
+
+      <!-- Crashed Primary -->
+      <rect x="510" y="80" width="160" height="60" fill="#3e2723" rx="8" stroke="#ef5350" stroke-width="2" stroke-dasharray="6,3"/>
+      <text x="590" y="105" fill="#ef5350" font-size="13" font-weight="bold" text-anchor="middle">Primary</text>
+      <text x="590" y="125" fill="#ef9a9a" font-size="10" text-anchor="middle">✗ CRASHED (ODOWN)</text>
+
+      <!-- Timeline of failover steps -->
+      <rect x="700" y="75" width="145" height="260" fill="#1a1a2e" rx="6" stroke="#ffb74d" stroke-width="1"/>
+      <text x="772" y="97" fill="#ffb74d" font-size="10" font-weight="bold" text-anchor="middle">Failover Steps</text>
+      <text x="716" y="116" fill="#ffe0b2" font-size="9">1. SDOWN detected</text>
+      <text x="716" y="133" fill="#ffe0b2" font-size="9">2. Quorum reached</text>
+      <text x="716" y="150" fill="#ffe0b2" font-size="9">3. ODOWN declared</text>
+      <text x="716" y="167" fill="#ffe0b2" font-size="9">4. Leader elected</text>
+      <text x="716" y="184" fill="#ffe0b2" font-size="9">5. Best replica picked</text>
+      <text x="716" y="201" fill="#ffe0b2" font-size="9">6. SLAVEOF NO ONE</text>
+      <text x="716" y="218" fill="#ffe0b2" font-size="9">7. Others point to new</text>
+      <text x="716" y="235" fill="#ffe0b2" font-size="9">8. Config epoch bumped</text>
+      <text x="716" y="252" fill="#ffe0b2" font-size="9">9. Clients notified</text>
+      <text x="716" y="269" fill="#ffe0b2" font-size="9">10. Old primary = replica</text>
+      <text x="716" y="289" fill="#ffb74d" font-size="9">~30s typical (tunable)</text>
+      <text x="716" y="305" fill="#ffb74d" font-size="9">via down-after-ms</text>
+
+      <!-- New Primary (was Replica 1) -->
+      <rect x="440" y="190" width="155" height="55" fill="#1b5e20" rx="8" stroke="#81c784" stroke-width="2"/>
+      <text x="517" y="213" fill="white" font-size="12" font-weight="bold" text-anchor="middle">NEW Primary</text>
+      <text x="517" y="230" fill="#a5d6a7" font-size="9" text-anchor="middle">was Replica 1 (offset:N)</text>
+
+      <!-- Old Replica 2 → now replicates from new primary -->
+      <rect x="605" y="190" width="80" height="55" fill="#283593" rx="6" stroke="#5c6bc0" stroke-width="1.5"/>
+      <text x="645" y="213" fill="white" font-size="10" text-anchor="middle">Replica 2</text>
+      <text x="645" y="228" fill="#90caf9" font-size="9" text-anchor="middle">reconfig</text>
+
+      <line x1="590" y1="220" x2="607" y2="220" stroke="#81c784" stroke-width="1.5" marker-end="url(#garr)"/>
+      <text x="600" y="213" fill="#81c784" font-size="8">repl</text>
+
+      <!-- Sentinels detect & promote -->
+      <rect x="440" y="310" width="100" height="45" fill="#4a148c" rx="6" stroke="#ce93d8" stroke-width="2"/>
+      <text x="490" y="328" fill="white" font-size="10" font-weight="bold" text-anchor="middle">Sentinel 1</text>
+      <text x="490" y="343" fill="#ffb74d" font-size="9" text-anchor="middle">★ Leader</text>
+
+      <rect x="560" y="310" width="100" height="45" fill="#4a148c" rx="6" stroke="#ce93d8" stroke-width="1"/>
+      <text x="610" y="332" fill="white" font-size="10" text-anchor="middle">Sentinel 2</text>
+
+      <rect x="438" y="375" width="230" height="40" fill="#3e2723" rx="5"/>
+      <text x="553" y="392" fill="#ffb74d" font-size="10" font-weight="bold" text-anchor="middle">SLAVEOF NO ONE → :6380</text>
+      <text x="553" y="408" fill="#ff8f00" font-size="9" text-anchor="middle">Replica 1 becomes Primary</text>
+
+      <!-- Sentinel → promote arrow -->
+      <line x1="490" y1="310" x2="517" y2="247" stroke="#ffb74d" stroke-width="2" marker-end="url(#sarr)"/>
+      <text x="480" y="280" fill="#ffb74d" font-size="9">SLAVEOF NO ONE</text>
+    </svg>
+  </div>
+
+  <div class="callout-warning">
+    <strong>Sentinel Quorum vs. Authorization:</strong> The quorum is used to detect ODOWN. Separately, a majority of Sentinels must authorize the leader to perform failover. So with 3 Sentinels: quorum=2 detects failure, 2 of 3 authorize failover. This prevents split-brain: a partitioned Sentinel group without majority cannot independently promote a replica.
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- 6. CLUSTER                                                           -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <h3>6. Redis Cluster: Sharding, Hash Slots &amp; Gossip Protocol</h3>
+
+  <p>Redis Cluster provides automatic sharding across multiple nodes, allowing you to scale beyond a single machine's memory and throughput limits. It eliminates the single point of failure present in standalone Redis and provides built-in replication and failover.</p>
+
+  <h4>6.1 Hash Slot Distribution</h4>
+  <p>Redis Cluster divides the keyspace into <strong>16,384 hash slots</strong>. Each key maps to a slot via: <code>HASH_SLOT = CRC16(key) % 16384</code>. Each primary node in the cluster owns a contiguous range (or multiple ranges) of slots. 16,384 was chosen because: (1) it fits in a 2KB bitmap sent in heartbeat messages, (2) it's enough granularity for resharding without being too large for cluster heartbeats.</p>
+
+  <div class="diagram-container">
+    <svg viewBox="0 0 860 380" xmlns="http://www.w3.org/2000/svg" font-family="'Segoe UI', Arial, sans-serif">
+      <defs>
+        <marker id="ca" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#4fc3f7"/>
+        </marker>
+        <marker id="ga2" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#81c784"/>
+        </marker>
+      </defs>
+      <rect width="860" height="380" fill="#0d1117" rx="12"/>
+      <rect x="0" y="0" width="860" height="40" fill="#1565c0" rx="12"/>
+      <rect x="0" y="26" width="860" height="14" fill="#1565c0"/>
+      <text x="430" y="26" fill="white" font-size="14" font-weight="bold" text-anchor="middle">Redis Cluster — Hash Slot Distribution &amp; Gossip Protocol</text>
+
+      <!-- Hash slot bar -->
+      <rect x="30" y="55" width="800" height="28" fill="#1a1a2e" rx="4" stroke="#37474f" stroke-width="1"/>
+
+      <!-- Slot ranges colored -->
+      <rect x="30" y="55" width="266" height="28" fill="#0d47a1" rx="4 0 0 4"/>
+      <text x="163" y="73" fill="white" font-size="10" font-weight="bold" text-anchor="middle">Node A: slots 0–5460</text>
+
+      <rect x="296" y="55" width="267" height="28" fill="#1b5e20"/>
+      <text x="429" y="73" fill="white" font-size="10" font-weight="bold" text-anchor="middle">Node B: slots 5461–10922</text>
+
+      <rect x="563" y="55" width="267" height="28" fill="#4a148c" rx="0 4 4 0"/>
+      <text x="696" y="73" fill="white" font-size="10" font-weight="bold" text-anchor="middle">Node C: slots 10923–16383</text>
+
+      <text x="430" y="98" fill="#546e7a" font-size="9" text-anchor="middle">16,384 total slots | CRC16(key) % 16384</text>
+
+      <!-- Node A cluster -->
+      <rect x="30" y="110" width="200" height="65" fill="#0d47a1" rx="8" stroke="#4fc3f7" stroke-width="2"/>
+      <text x="130" y="132" fill="white" font-size="12" font-weight="bold" text-anchor="middle">Node A (Primary)</text>
+      <text x="130" y="150" fill="#90caf9" font-size="10" text-anchor="middle">:7000 slots 0-5460</text>
+      <text x="130" y="165" fill="#64b5f6" font-size="9" text-anchor="middle">RAM: 8GB used / 16GB</text>
+
+      <!-- Node A replica -->
+      <rect x="30" y="200" width="200" height="55" fill="#0a2a6b" rx="6" stroke="#1565c0" stroke-width="1.5"/>
+      <text x="130" y="222" fill="#90caf9" font-size="11" text-anchor="middle">Node A-Replica</text>
+      <text x="130" y="240" fill="#546e7a" font-size="9" text-anchor="middle">:7001 (async repl)</text>
+
+      <!-- Node B cluster -->
+      <rect x="330" y="110" width="200" height="65" fill="#1b5e20" rx="8" stroke="#81c784" stroke-width="2"/>
+      <text x="430" y="132" fill="white" font-size="12" font-weight="bold" text-anchor="middle">Node B (Primary)</text>
+      <text x="430" y="150" fill="#a5d6a7" font-size="10" text-anchor="middle">:7002 slots 5461-10922</text>
+      <text x="430" y="165" fill="#66bb6a" font-size="9" text-anchor="middle">RAM: 6GB used / 16GB</text>
+
+      <!-- Node B replica -->
+      <rect x="330" y="200" width="200" height="55" fill="#0d3318" rx="6" stroke="#2e7d32" stroke-width="1.5"/>
+      <text x="430" y="222" fill="#a5d6a7" font-size="11" text-anchor="middle">Node B-Replica</text>
+      <text x="430" y="240" fill="#546e7a" font-size="9" text-anchor="middle">:7003 (async repl)</text>
+
+      <!-- Node C cluster -->
+      <rect x="630" y="110" width="200" height="65" fill="#4a148c" rx="8" stroke="#ce93d8" stroke-width="2"/>
+      <text x="730" y="132" fill="white" font-size="12" font-weight="bold" text-anchor="middle">Node C (Primary)</text>
+      <text x="730" y="150" fill="#e1bee7" font-size="10" text-anchor="middle">:7004 slots 10923-16383</text>
+      <text x="730" y="165" fill="#ce93d8" font-size="9" text-anchor="middle">RAM: 7GB used / 16GB</text>
+
+      <!-- Node C replica -->
+      <rect x="630" y="200" width="200" height="55" fill="#2a0040" rx="6" stroke="#6a1b9a" stroke-width="1.5"/>
+      <text x="730" y="222" fill="#ce93d8" font-size="11" text-anchor="middle">Node C-Replica</text>
+      <text x="730" y="240" fill="#546e7a" font-size="9" text-anchor="middle">:7005 (async repl)</text>
+
+      <!-- Primary replication to replicas -->
+      <line x1="130" y1="175" x2="130" y2="198" stroke="#4fc3f7" stroke-width="1.5" marker-end="url(#ca)"/>
+      <line x1="430" y1="175" x2="430" y2="198" stroke="#81c784" stroke-width="1.5" marker-end="url(#ga2)"/>
+      <line x1="730" y1="175" x2="730" y2="198" stroke="#ce93d8" stroke-width="1.5" marker-end="url(#ca)"/>
+
+      <!-- Gossip lines between primaries -->
+      <line x1="230" y1="140" x2="328" y2="140" stroke="#ffb74d" stroke-width="1.5" stroke-dasharray="5,3"/>
+      <line x1="530" y1="140" x2="628" y2="140" stroke="#ffb74d" stroke-width="1.5" stroke-dasharray="5,3"/>
+      <line x1="230" y1="155" x2="628" y2="155" stroke="#ffb74d" stroke-width="1" stroke-dasharray="3,5"/>
+      <text x="430" y="122" fill="#ffb74d" font-size="9" text-anchor="middle">← Gossip Protocol (PING/PONG every 1s, random subset) →</text>
+
+      <!-- Client flow -->
+      <rect x="340" y="290" width="180" height="50" fill="#37474f" rx="8" stroke="#78909c" stroke-width="1.5"/>
+      <text x="430" y="311" fill="white" font-size="11" font-weight="bold" text-anchor="middle">Client Request</text>
+      <text x="430" y="328" fill="#b0bec5" font-size="9" text-anchor="middle">GET user:123 → slot 8234</text>
+
+      <!-- MOVED redirect flow -->
+      <rect x="30" y="310" width="285" height="55" fill="#1a1a2e" rx="6" stroke="#ff8f00" stroke-width="1.5"/>
+      <text x="172" y="330" fill="#ffb74d" font-size="11" font-weight="bold" text-anchor="middle">MOVED Redirect</text>
+      <text x="172" y="348" fill="#ff8f00" font-size="9" text-anchor="middle">-MOVED 8234 10.0.0.2:7002</text>
+      <text x="172" y="361" fill="#ffe0b2" font-size="9" text-anchor="middle">Client updates slot map &amp; retries</text>
+
+      <!-- ASK redirect -->
+      <rect x="545" y="310" width="285" height="55" fill="#1a1a2e" rx="6" stroke="#4fc3f7" stroke-width="1.5"/>
+      <text x="687" y="330" fill="#4fc3f7" font-size="11" font-weight="bold" text-anchor="middle">ASK Redirect (Resharding)</text>
+      <text x="687" y="348" fill="#81d4fa" font-size="9" text-anchor="middle">-ASK 8234 10.0.0.3:7004</text>
+      <text x="687" y="361" fill="#b3e5fc" font-size="9" text-anchor="middle">One-time redirect, don't update map</text>
+
+      <!-- Arrows from client to MOVED / ASK boxes -->
+      <line x1="380" y1="340" x2="316" y2="340" stroke="#ffb74d" stroke-width="1.5" marker-end="url(#ca)"/>
+      <text x="350" y="332" fill="#ffb74d" font-size="8">wrong node</text>
+      <line x1="480" y1="340" x2="543" y2="340" stroke="#4fc3f7" stroke-width="1.5" marker-end="url(#ca)"/>
+      <text x="515" y="332" fill="#4fc3f7" font-size="8">migrating</text>
+    </svg>
+  </div>
+
+  <h4>6.2 MOVED vs. ASK Redirects</h4>
+  <div class="two-col">
+    <div>
+      <h4>MOVED</h4>
+      <p>Returned when a key's slot is permanently owned by a different node. The client should update its internal slot map and permanently redirect future requests for this slot to the indicated node. Smart Redis clients (Jedis, Lettuce) handle MOVED automatically and update their slot cache.</p>
+    </div>
+    <div>
+      <h4>ASK</h4>
+      <p>Returned during resharding (slot migration in progress). The slot is partially migrated — some keys are still on the source, some on the destination. ASK is a one-time redirect; the client should NOT update its slot map. The client must prefix its request with ASKING before sending to the target node.</p>
+    </div>
+  </div>
+
+  <h4>6.3 Gossip Protocol</h4>
+  <p>Nodes discover cluster topology, detect failures, and propagate state via a <strong>gossip protocol</strong>. Each node sends PING messages to a random subset of nodes every second, and all nodes respond with PONG including their known cluster state. This achieves O(log n) information propagation in O(n) total messages over time. Configuration updates (slot migrations, failovers) are propagated via <code>configEpoch</code> — a monotonically increasing counter that resolves conflicts.</p>
+
+  <h4>6.4 Hot Slot Problem</h4>
+  <p>A hot slot occurs when a single key or a group of keys in the same hash slot receives disproportionately high traffic. Since all keys in a slot land on the same node, one node becomes a bottleneck regardless of horizontal scaling.</p>
+
+  <div class="callout-production">
+    <strong>Hot Slot Solutions:</strong>
+    <ul>
+      <li><strong>Key hashing with local reads:</strong> Use hash tags <code>{user}.profile</code>, <code>{user}.cache</code> to co-locate related keys while distributing across different users' slots</li>
+      <li><strong>Key suffixing:</strong> Append random suffix to hot keys (<code>counter::{1..N}</code>), aggregate in application layer</li>
+      <li><strong>Read replicas for hot slots:</strong> Route reads to replicas of the hot slot's primary</li>
+      <li><strong>Local in-process caching:</strong> Cache extremely hot keys in application memory (Caffeine, Guava Cache) with short TTL, bypassing Redis entirely</li>
+    </ul>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- 7. CACHING PATTERNS                                                  -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <h3>7. Caching Patterns: Cache-Aside, Write-Through, Write-Back, Read-Through</h3>
+
+  <div class="diagram-container">
+    <svg viewBox="0 0 900 480" xmlns="http://www.w3.org/2000/svg" font-family="'Segoe UI', Arial, sans-serif">
+      <defs>
+        <marker id="pa" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#4fc3f7"/>
+        </marker>
+        <marker id="pag" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#81c784"/>
+        </marker>
+        <marker id="pay" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#ffb74d"/>
+        </marker>
+        <marker id="par" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#ef5350"/>
+        </marker>
+      </defs>
+      <rect width="900" height="480" fill="#0d1117" rx="12"/>
+      <rect x="0" y="0" width="900" height="40" fill="#1565c0" rx="12"/>
+      <rect x="0" y="26" width="900" height="14" fill="#1565c0"/>
+      <text x="450" y="26" fill="white" font-size="14" font-weight="bold" text-anchor="middle">Cache-Aside vs Write-Through Patterns</text>
+
+      <!-- LEFT: Cache-Aside -->
+      <rect x="15" y="50" width="420" height="415" fill="#111827" rx="8" stroke="#4fc3f7" stroke-width="1.5"/>
+      <rect x="15" y="50" width="420" height="34" fill="#0d47a1" rx="8"/>
+      <rect x="15" y="70" width="420" height="14" fill="#0d47a1"/>
+      <text x="225" y="72" fill="white" font-size="13" font-weight="bold" text-anchor="middle">Cache-Aside (Lazy Loading)</text>
+
+      <!-- App -->
+      <rect x="165" y="98" width="120" height="40" fill="#1a237e" rx="6" stroke="#5c6bc0" stroke-width="1.5"/>
+      <text x="225" y="123" fill="white" font-size="11" font-weight="bold" text-anchor="middle">Application</text>
+
+      <!-- Cache-Aside Redis -->
+      <rect x="50" y="188" width="120" height="40" fill="#0d47a1" rx="6" stroke="#4fc3f7" stroke-width="1.5"/>
+      <text x="110" y="213" fill="white" font-size="11" text-anchor="middle">Redis Cache</text>
+
+      <!-- Cache-Aside DB -->
+      <rect x="280" y="188" width="120" height="40" fill="#1b5e20" rx="6" stroke="#81c784" stroke-width="1.5"/>
+      <text x="340" y="213" fill="white" font-size="11" text-anchor="middle">Database</text>
+
+      <!-- READ flow labels -->
+      <text x="225" y="170" fill="#90caf9" font-size="10" font-weight="bold" text-anchor="middle">READ PATH</text>
+      <!-- App → Cache -->
+      <line x1="180" y1="118" x2="120" y2="186" stroke="#4fc3f7" stroke-width="1.5" marker-end="url(#pa)"/>
+      <text x="128" y="155" fill="#4fc3f7" font-size="9">1. GET key</text>
+
+      <!-- Cache miss → DB -->
+      <line x1="170" y1="208" x2="278" y2="208" stroke="#4fc3f7" stroke-width="1.5" marker-end="url(#pa)"/>
+      <text x="214" y="204" fill="#ffb74d" font-size="9">2. cache miss</text>
+
+      <!-- DB → App -->
+      <line x1="340" y1="186" x2="270" y2="130" stroke="#81c784" stroke-width="1.5" marker-end="url(#pag)"/>
+      <text x="335" y="158" fill="#81c784" font-size="9">3. fetch from DB</text>
+
+      <!-- App → cache populate -->
+      <line x1="188" y1="135" x2="130" y2="185" stroke="#ffb74d" stroke-width="1.5" stroke-dasharray="4,2" marker-end="url(#pay)"/>
+      <text x="112" y="165" fill="#ffb74d" font-size="9">4. SET key val TTL</text>
+
+      <!-- WRITE flow -->
+      <rect x="30" y="265" width="390" height="100" fill="#1a1a2e" rx="6" stroke="#37474f" stroke-width="1"/>
+      <text x="225" y="285" fill="#ef9a9a" font-size="10" font-weight="bold" text-anchor="middle">WRITE PATH (Cache-Aside)</text>
+      <text x="42" y="305" fill="#ef5350" font-size="10">1. App writes to DB directly</text>
+      <text x="42" y="322" fill="#ef5350" font-size="10">2. App invalidates (DEL) cache key</text>
+      <text x="42" y="339" fill="#ffb74d" font-size="9">   (Don't write to cache on write — stale risk)</text>
+      <text x="42" y="356" fill="#ffb74d" font-size="9">   Next read will re-populate from DB</text>
+
+      <!-- Pros/Cons -->
+      <rect x="30" y="375" width="390" height="80" fill="#0d1117" rx="5" stroke="#37474f"/>
+      <text x="45" y="393" fill="#81c784" font-size="9">✓ Only caches what's actually read (no wasted RAM)</text>
+      <text x="45" y="408" fill="#81c784" font-size="9">✓ DB failures don't kill reads (serve stale cache)</text>
+      <text x="45" y="423" fill="#ef5350" font-size="9">✗ Cache miss penalty on first read</text>
+      <text x="45" y="438" fill="#ef5350" font-size="9">✗ Race condition: 2 threads can both read DB &amp; SET</text>
+      <text x="45" y="451" fill="#ef5350" font-size="9">✗ Thundering herd on popular expired keys</text>
+
+      <!-- RIGHT: Write-Through -->
+      <rect x="460" y="50" width="425" height="415" fill="#111827" rx="8" stroke="#81c784" stroke-width="1.5"/>
+      <rect x="460" y="50" width="425" height="34" fill="#1b5e20" rx="8"/>
+      <rect x="460" y="70" width="425" height="14" fill="#1b5e20"/>
+      <text x="672" y="72" fill="white" font-size="13" font-weight="bold" text-anchor="middle">Write-Through</text>
+
+      <!-- Write-Through App -->
+      <rect x="612" y="98" width="120" height="40" fill="#1a237e" rx="6" stroke="#5c6bc0" stroke-width="1.5"/>
+      <text x="672" y="123" fill="white" font-size="11" font-weight="bold" text-anchor="middle">Application</text>
+
+      <!-- Write-Through Redis -->
+      <rect x="480" y="210" width="120" height="40" fill="#0d47a1" rx="6" stroke="#4fc3f7" stroke-width="1.5"/>
+      <text x="540" y="235" fill="white" font-size="11" text-anchor="middle">Redis Cache</text>
+
+      <!-- Write-Through DB -->
+      <rect x="720" y="210" width="120" height="40" fill="#1b5e20" rx="6" stroke="#81c784" stroke-width="1.5"/>
+      <text x="780" y="235" fill="white" font-size="11" text-anchor="middle">Database</text>
+
+      <text x="672" y="185" fill="#90caf9" font-size="10" font-weight="bold" text-anchor="middle">WRITE PATH (synchronous)</text>
+
+      <!-- App → Redis -->
+      <line x1="630" y1="138" x2="556" y2="208" stroke="#4fc3f7" stroke-width="1.5" marker-end="url(#pa)"/>
+      <text x="563" y="175" fill="#4fc3f7" font-size="9">1. Write to cache</text>
+
+      <!-- Redis → DB -->
+      <line x1="600" y1="230" x2="718" y2="230" stroke="#81c784" stroke-width="1.5" marker-end="url(#pag)"/>
+      <text x="655" y="224" fill="#81c784" font-size="9">2. Write to DB (sync)</text>
+
+      <!-- DB ack → App -->
+      <line x1="780" y1="208" x2="714" y2="140" stroke="#ffb74d" stroke-width="1.5" marker-end="url(#pay)"/>
+      <text x="775" y="174" fill="#ffb74d" font-size="9">3. Ack</text>
+
+      <rect x="475" y="275" width="390" height="85" fill="#1a1a2e" rx="6" stroke="#37474f" stroke-width="1"/>
+      <text x="670" y="295" fill="#ef9a9a" font-size="10" font-weight="bold" text-anchor="middle">Write-Back (Async variant)</text>
+      <text x="488" y="313" fill="#ffe0b2" font-size="9">1. Write to cache ONLY (return immediately)</text>
+      <text x="488" y="329" fill="#ffe0b2" font-size="9">2. Background job flushes cache → DB asynchronously</text>
+      <text x="488" y="345" fill="#ffb74d" font-size="9">   Risk: data loss if cache node dies before flush!</text>
+      <text x="488" y="360" fill="#ffb74d" font-size="9">   Used for: write-heavy workloads, analytics counters</text>
+
+      <rect x="475" y="375" width="390" height="80" fill="#0d1117" rx="5" stroke="#37474f"/>
+      <text x="490" y="393" fill="#81c784" font-size="9">✓ Cache always consistent with DB on read</text>
+      <text x="490" y="408" fill="#81c784" font-size="9">✓ No cold-start cache miss problem</text>
+      <text x="490" y="423" fill="#ef5350" font-size="9">✗ Write latency increased (both cache + DB)</text>
+      <text x="490" y="438" fill="#ef5350" font-size="9">✗ Cache may hold data that's never read (wasted RAM)</text>
+      <text x="490" y="451" fill="#ef5350" font-size="9">✗ Cache layer must handle write failures atomically</text>
+    </svg>
+  </div>
+
+  <div class="comparison-table">
+    <table>
+      <thead>
+        <tr>
+          <th>Pattern</th>
+          <th>Who Loads Cache</th>
+          <th>Write Flow</th>
+          <th>Consistency</th>
+          <th>Latency</th>
+          <th>Best For</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Cache-Aside</strong></td>
+          <td>Application</td>
+          <td>Write DB, invalidate cache</td>
+          <td>Eventual (TTL-based)</td>
+          <td>First read: high</td>
+          <td>Read-heavy, flexible TTL</td>
+        </tr>
+        <tr>
+          <td><strong>Read-Through</strong></td>
+          <td>Cache (delegates to DB)</td>
+          <td>Write DB, update cache</td>
+          <td>Eventual</td>
+          <td>First read: high</td>
+          <td>Clean separation of concerns</td>
+        </tr>
+        <tr>
+          <td><strong>Write-Through</strong></td>
+          <td>Application (on first read)</td>
+          <td>Write both cache and DB</td>
+          <td>Strong</td>
+          <td>Write: high (2 writes)</td>
+          <td>Read-heavy after writes</td>
+        </tr>
+        <tr>
+          <td><strong>Write-Back</strong></td>
+          <td>Application</td>
+          <td>Write cache only, async DB flush</td>
+          <td>Weak (data loss risk)</td>
+          <td>Write: low</td>
+          <td>Write-heavy, tolerate loss</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- 8. DISTRIBUTED LOCK / REDLOCK                                        -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <h3>8. Distributed Locking: SET NX EX &amp; Redlock</h3>
+
+  <h4>8.1 Basic Single-Instance Lock</h4>
+  <div class="code-block">
+    <div class="code-label">Redis — Atomic Lock Acquisition (SET NX EX)</div>
+    <pre>
+// Acquire: single atomic command (SET NX EX is atomic since Redis 2.6.12)
+SET resource_lock:payment_123 &lt;unique_token> NX EX 30
+// NX = only set if Not eXists | EX 30 = expire in 30 seconds
+
+// Release: Lua script ensures we only release OUR lock
+local val = redis.call('GET', KEYS[1])
+if val == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+else
+    return 0
+end
+
+// Java — Lettuce example
+String token = UUID.randomUUID().toString();
+Boolean acquired = redis.set("lock:payment_123", token,
+    SetArgs.Builder.nx().ex(30));
+if (Boolean.TRUE.equals(acquired)) {
+    try {
+        // critical section
+    } finally {
+        releaseLock("lock:payment_123", token); // Lua script
+    }
+}
+    </pre>
+  </div>
+
+  <div class="callout-warning">
+    <strong>Critical: Never use SETNX + EXPIRE as two separate commands.</strong> If the process dies after SETNX but before EXPIRE, the lock is held forever. Always use <code>SET key value NX EX seconds</code> — a single atomic command introduced in Redis 2.6.12.
+  </div>
+
+  <h4>8.2 Redlock Algorithm (5 Nodes)</h4>
+  <p>Redlock was proposed by Redis's creator Salvatore Sanfilippo for distributed environments where a single Redis node is a SPOF. The algorithm acquires locks on N independent Redis nodes (recommended N=5) simultaneously:</p>
+
+  <div class="diagram-container">
+    <svg viewBox="0 0 900 420" xmlns="http://www.w3.org/2000/svg" font-family="'Segoe UI', Arial, sans-serif">
+      <defs>
+        <marker id="rla" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#4fc3f7"/>
+        </marker>
+        <marker id="rlg" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#81c784"/>
+        </marker>
+        <marker id="rlr" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#ef5350"/>
+        </marker>
+      </defs>
+      <rect width="900" height="420" fill="#0d1117" rx="12"/>
+      <rect x="0" y="0" width="900" height="40" fill="#1565c0" rx="12"/>
+      <rect x="0" y="26" width="900" height="14" fill="#1565c0"/>
+      <text x="450" y="26" fill="white" font-size="14" font-weight="bold" text-anchor="middle">Redlock Algorithm — Lock Acquisition Across 5 Independent Redis Nodes</text>
+
+      <!-- Client -->
+      <rect x="370" y="55" width="160" height="50" fill="#1a237e" rx="8" stroke="#5c6bc0" stroke-width="2"/>
+      <text x="450" y="76" fill="white" font-size="13" font-weight="bold" text-anchor="middle">Client</text>
+      <text x="450" y="94" fill="#90caf9" font-size="9" text-anchor="middle">t_start = now()</text>
+
+      <!-- 5 Redis nodes -->
+      <rect x="30" y="160" width="130" height="60" fill="#0d47a1" rx="6" stroke="#4fc3f7" stroke-width="1.5"/>
+      <text x="95" y="185" fill="white" font-size="11" font-weight="bold" text-anchor="middle">Redis Node 1</text>
+      <text x="95" y="202" fill="#81c784" font-size="10" text-anchor="middle">✓ Acquired</text>
+
+      <rect x="190" y="160" width="130" height="60" fill="#0d47a1" rx="6" stroke="#4fc3f7" stroke-width="1.5"/>
+      <text x="255" y="185" fill="white" font-size="11" font-weight="bold" text-anchor="middle">Redis Node 2</text>
+      <text x="255" y="202" fill="#81c784" font-size="10" text-anchor="middle">✓ Acquired</text>
+
+      <rect x="385" y="160" width="130" height="60" fill="#3e2723" rx="6" stroke="#ef5350" stroke-width="2" stroke-dasharray="5,3"/>
+      <text x="450" y="185" fill="#ef5350" font-size="11" font-weight="bold" text-anchor="middle">Redis Node 3</text>
+      <text x="450" y="202" fill="#ef9a9a" font-size="10" text-anchor="middle">✗ Down/Timeout</text>
+
+      <rect x="580" y="160" width="130" height="60" fill="#0d47a1" rx="6" stroke="#4fc3f7" stroke-width="1.5"/>
+      <text x="645" y="185" fill="white" font-size="11" font-weight="bold" text-anchor="middle">Redis Node 4</text>
+      <text x="645" y="202" fill="#81c784" font-size="10" text-anchor="middle">✓ Acquired</text>
+
+      <rect x="740" y="160" width="130" height="60" fill="#0d47a1" rx="6" stroke="#4fc3f7" stroke-width="1.5"/>
+      <text x="805" y="185" fill="white" font-size="11" font-weight="bold" text-anchor="middle">Redis Node 5</text>
+      <text x="805" y="202" fill="#81c784" font-size="10" text-anchor="middle">✓ Acquired</text>
+
+      <!-- Arrows from client to nodes -->
+      <line x1="400" y1="105" x2="120" y2="158" stroke="#4fc3f7" stroke-width="1.5" marker-end="url(#rla)"/>
+      <line x1="420" y1="105" x2="268" y2="158" stroke="#4fc3f7" stroke-width="1.5" marker-end="url(#rla)"/>
+      <line x1="450" y1="105" x2="450" y2="158" stroke="#ef5350" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#rlr)"/>
+      <line x1="480" y1="105" x2="632" y2="158" stroke="#4fc3f7" stroke-width="1.5" marker-end="url(#rla)"/>
+      <line x1="500" y1="105" x2="792" y2="158" stroke="#4fc3f7" stroke-width="1.5" marker-end="url(#rla)"/>
+
+      <text x="450" y="147" fill="#4fc3f7" font-size="9" text-anchor="middle">SET lock:key &lt;token> NX PX &lt;validity> — parallel to all nodes</text>
+
+      <!-- Quorum check -->
+      <rect x="280" y="255" width="340" height="80" fill="#1a237e" rx="8" stroke="#7986cb" stroke-width="2"/>
+      <text x="450" y="276" fill="#9fa8da" font-size="12" font-weight="bold" text-anchor="middle">Quorum Check (N/2 + 1 = 3 of 5)</text>
+      <text x="450" y="295" fill="#81c784" font-size="11" text-anchor="middle">✓ Acquired 4 of 5 nodes → LOCK HELD</text>
+      <text x="450" y="312" fill="#b0bec5" font-size="9" text-anchor="middle">elapsed = now() - t_start = 8ms</text>
+      <text x="450" y="327" fill="#b0bec5" font-size="9" text-anchor="middle">remaining_validity = 30000ms - 8ms - drift ≈ 29,980ms</text>
+
+      <!-- Arrows back -->
+      <line x1="130" y1="220" x2="330" y2="258" stroke="#81c784" stroke-width="1.5" marker-end="url(#rlg)"/>
+      <line x1="265" y1="220" x2="360" y2="258" stroke="#81c784" stroke-width="1.5" marker-end="url(#rlg)"/>
+      <line x1="590" y1="220" x2="540" y2="258" stroke="#81c784" stroke-width="1.5" marker-end="url(#rlg)"/>
+      <line x1="750" y1="220" x2="580" y2="258" stroke="#81c784" stroke-width="1.5" marker-end="url(#rlg)"/>
+
+      <!-- Algorithm steps -->
+      <rect x="30" y="360" width="840" height="50" fill="#1a1a2e" rx="6" stroke="#37474f"/>
+      <text x="45" y="378" fill="#90caf9" font-size="9" font-weight="bold">Algorithm:</text>
+      <text x="130" y="378" fill="#b0bec5" font-size="9">1. Record t_start  2. SET NX PX on all N nodes (with small timeout)  3. Count successes  4. Check: successes > N/2 AND time_elapsed &lt; lock_validity</text>
+      <text x="45" y="396" fill="#ef9a9a" font-size="9" font-weight="bold">On failure:</text>
+      <text x="115" y="396" fill="#b0bec5" font-size="9">Release all acquired locks (even partially acquired ones) using Lua DEL script. Retry after random delay to avoid livelock.</text>
+    </svg>
+  </div>
+
+  <h4>8.3 Why Redlock Is Controversial</h4>
+  <p>Martin Kleppmann published a detailed critique of Redlock arguing it is fundamentally unsafe for mutual exclusion in distributed systems:</p>
+
+  <div class="two-col">
+    <div>
+      <h4>The Problem: Clock Assumptions</h4>
+      <p>Redlock assumes clocks across nodes are reliable and synchronized. In practice: (1) GC pauses can stop a process for seconds after acquiring a lock, (2) NTP adjustments can cause clock jumps, (3) a process can acquire a lock, get paused (GC), and by the time it wakes up, the lock has expired and another process has acquired it — yet the first process doesn't know and continues operating in the "critical section".</p>
+    </div>
+    <div>
+      <h4>Safer Alternatives</h4>
+      <p><strong>Fencing tokens:</strong> Instead of relying on lock expiry for safety, each lock acquisition returns a monotonically increasing token. The client passes this token to the downstream service, which rejects any request with a lower token than the last seen — preventing stale lock holders from making progress even after their lock expires.</p>
+      <p>For true distributed locking with stronger guarantees, consider <strong>ZooKeeper</strong> or <strong>etcd</strong> which use consensus protocols (ZAB, Raft) with linearizable reads.</p>
+    </div>
+  </div>
+
+  <div class="callout-warning">
+    <strong>Redlock Practical Assessment:</strong> Redlock is acceptable for efficiency locks (e.g., preventing redundant work, rate limiting) where occasional double-execution is not catastrophic. It is NOT appropriate for correctness locks where double-execution would corrupt data (e.g., financial transactions, inventory management). For those, use idempotency + database-level constraints as the safety net, not just the lock.
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- 9. RATE LIMITING                                                     -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <h3>9. Rate Limiting Algorithms in Redis</h3>
+
+  <h4>9.1 Fixed Window Counter</h4>
+  <div class="code-block">
+    <div class="code-label">Redis — Fixed Window (simplest, has boundary burst problem)</div>
+    <pre>
+// Key: rate_limit:user:123:2024010112  (per minute window)
+// Problem: user can make 2x limit at window boundary
+
+INCR rate_limit:user:123:{minute_bucket}
+EXPIRE rate_limit:user:123:{minute_bucket} 60
+// Lua atomic version:
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+return count
+    </pre>
+  </div>
+
+  <h4>9.2 Sliding Window Log</h4>
+  <div class="code-block">
+    <div class="code-label">Redis — Sliding Window Log (accurate, uses more memory)</div>
+    <pre>
+// Store each request timestamp in a Sorted Set
+// Score = timestamp, Member = unique_request_id
+
+local now = tonumber(ARGV[1])
+local window = tonumber(ARGV[2])   -- e.g., 60000ms
+local limit = tonumber(ARGV[3])    -- e.g., 100 requests
+local key = KEYS[1]
+
+-- Remove timestamps outside window
+redis.call('ZREMRANGEBYSCORE', key, 0, now - window)
+
+-- Count remaining
+local count = redis.call('ZCARD', key)
+
+if count &lt; limit then
+    redis.call('ZADD', key, now, now .. '-' .. math.random(100000))
+    redis.call('EXPIRE', key, math.ceil(window / 1000))
+    return 1  -- allowed
+else
+    return 0  -- rate limited
+end
+    </pre>
+  </div>
+
+  <h4>9.3 Sliding Window Counter (Approximation)</h4>
+  <div class="code-block">
+    <div class="code-label">Redis — Sliding Window Counter (memory-efficient approximation)</div>
+    <pre>
+// Formula: count = prev_window_count * (1 - elapsed_ratio) + cur_window_count
+// Uses only 2 counters per user — O(1) space
+
+local now = tonumber(ARGV[1])
+local window_ms = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local cur_window = math.floor(now / window_ms)
+local prev_window = cur_window - 1
+local elapsed = (now % window_ms) / window_ms
+
+local cur_key = KEYS[1] .. ':' .. cur_window
+local prev_key = KEYS[1] .. ':' .. prev_window
+
+local cur_count = tonumber(redis.call('GET', cur_key) or 0)
+local prev_count = tonumber(redis.call('GET', prev_key) or 0)
+
+local weighted = prev_count * (1 - elapsed) + cur_count
+
+if weighted &lt; limit then
+    redis.call('INCR', cur_key)
+    redis.call('EXPIRE', cur_key, math.ceil(window_ms * 2 / 1000))
+    return 1
+else
+    return 0
+end
+    </pre>
+  </div>
+
+  <h4>9.4 Token Bucket with Redis</h4>
+  <div class="code-block">
+    <div class="code-label">Redis + Lua — Token Bucket</div>
+    <pre>
+-- KEYS[1] = bucket key
+-- ARGV = [capacity, refill_rate_per_sec, now_ms, tokens_requested]
+local capacity = tonumber(ARGV[1])
+local rate = tonumber(ARGV[2])      -- tokens per millisecond
+local now = tonumber(ARGV[3])
+local requested = tonumber(ARGV[4])
+
+local state = redis.call('HMGET', KEYS[1], 'tokens', 'last_refill')
+local tokens = tonumber(state[1]) or capacity
+local last_refill = tonumber(state[2]) or now
+
+-- Refill tokens based on elapsed time
+local elapsed = now - last_refill
+local new_tokens = math.min(capacity, tokens + elapsed * rate)
+
+if new_tokens >= requested then
+    redis.call('HMSET', KEYS[1], 'tokens', new_tokens - requested, 'last_refill', now)
+    redis.call('EXPIRE', KEYS[1], 86400)
+    return 1   -- allowed
+else
+    redis.call('HMSET', KEYS[1], 'tokens', new_tokens, 'last_refill', now)
+    return 0   -- rate limited
+end
+    </pre>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- 10. EVICTION POLICIES                                                -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <h3>10. Memory &amp; Eviction Policies</h3>
+
+  <p>When Redis memory reaches <code>maxmemory</code>, it must evict keys or reject writes depending on the configured policy. Understanding LRU vs. LFU internals is critical for capacity planning.</p>
+
+  <h4>10.1 Approximated LRU vs. True LRU</h4>
+  <p>Redis does NOT implement true LRU (which requires a doubly-linked list of all keys). Instead, it uses <strong>approximated LRU</strong>: on eviction, Redis samples N random keys (configurable via <code>maxmemory-samples</code>, default 5) and evicts the one with the oldest access time. Increasing samples improves accuracy at the cost of CPU.</p>
+
+  <p><strong>LFU (Least Frequently Used)</strong> — introduced in Redis 4.0. Each key stores an access counter in its metadata. The counter uses a probabilistic logarithmic increment (Morris counter) to avoid overflow. LFU is better than LRU for Zipfian access patterns (where some keys are hugely popular long-term, and recently-accessed but rarely-needed keys shouldn't evict them).</p>
+
+  <div class="comparison-table">
+    <table>
+      <thead>
+        <tr>
+          <th>Policy</th>
+          <th>Scope</th>
+          <th>Algorithm</th>
+          <th>When to Use</th>
+          <th>Risk</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>noeviction</strong></td>
+          <td>All keys</td>
+          <td>Reject writes</td>
+          <td>Primary DB, can't lose data</td>
+          <td>OOM errors to clients</td>
+        </tr>
+        <tr>
+          <td><strong>allkeys-lru</strong></td>
+          <td>All keys</td>
+          <td>Approx. LRU</td>
+          <td>General cache, uniform access</td>
+          <td>May evict recently-set keys</td>
+        </tr>
+        <tr>
+          <td><strong>volatile-lru</strong></td>
+          <td>Keys with TTL only</td>
+          <td>Approx. LRU</td>
+          <td>Mixed persistent + cache keys</td>
+          <td>Fails if no TTL keys exist</td>
+        </tr>
+        <tr>
+          <td><strong>allkeys-lfu</strong></td>
+          <td>All keys</td>
+          <td>Approx. LFU</td>
+          <td>Skewed access patterns (Zipfian)</td>
+          <td>Needs warm-up period</td>
+        </tr>
+        <tr>
+          <td><strong>volatile-lfu</strong></td>
+          <td>Keys with TTL only</td>
+          <td>Approx. LFU</td>
+          <td>TTL-only LFU eviction</td>
+          <td>Same as volatile-lru</td>
+        </tr>
+        <tr>
+          <td><strong>allkeys-random</strong></td>
+          <td>All keys</td>
+          <td>Random</td>
+          <td>Uniform access, don't care which evicted</td>
+          <td>May evict hot keys</td>
+        </tr>
+        <tr>
+          <td><strong>volatile-random</strong></td>
+          <td>Keys with TTL only</td>
+          <td>Random</td>
+          <td>Similar to volatile-lru but simpler</td>
+          <td>Not predictable</td>
+        </tr>
+        <tr>
+          <td><strong>volatile-ttl</strong></td>
+          <td>Keys with TTL only</td>
+          <td>Shortest TTL first</td>
+          <td>Time-sensitive data, prefer expiring soonest</td>
+          <td>Evicts data you wanted to keep longest</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout-production">
+    <strong>Production Recommendation:</strong> Use <code>allkeys-lru</code> for pure caches. Use <code>volatile-lru</code> when Redis stores both persistent data (no TTL) and cache data (with TTL). Use <code>allkeys-lfu</code> for highly skewed workloads (e.g., product catalog where top 1% of items get 80% of traffic). Monitor <code>INFO stats | grep evicted</code> — high eviction rates indicate undersized cache.
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- 11. PERFORMANCE FEATURES                                             -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <h3>11. Performance: Pipelining, Transactions &amp; Lua Scripts</h3>
+
+  <h4>11.1 Pipelining</h4>
+  <p>Each Redis command normally incurs a full round-trip (RTT). On a LAN with 0.5ms latency, 10,000 sequential commands = 5 seconds just in network overhead. Pipelining batches commands and reads responses together — sending N commands before reading any responses. This is NOT atomic (the server processes commands as they arrive), but drastically reduces RTT overhead.</p>
+
+  <div class="code-block">
+    <div class="code-label">Java — Jedis Pipeline vs Sequential</div>
+    <pre>
+// Sequential — 10,000 RTTs
+Jedis jedis = pool.getResource();
+for (int i = 0; i &lt; 10_000; i++) {
+    jedis.set("key:" + i, "val:" + i);  // 10,000 network round-trips
+}
+
+// Pipelined — 1 batch (or few batches)
+Pipeline pipe = jedis.pipelined();
+for (int i = 0; i &lt; 10_000; i++) {
+    pipe.set("key:" + i, "val:" + i);
+}
+pipe.sync();  // sends all at once, reads all responses
+
+// With Lettuce (async/reactive):
+RedisAsyncCommands&lt;String, String> commands = connection.async();
+commands.setAutoFlushCommands(false);
+List&lt;RedisFuture&lt;String>> futures = new ArrayList&lt;>();
+for (int i = 0; i &lt; 10_000; i++) {
+    futures.add(commands.set("key:" + i, "val:" + i));
+}
+commands.flushCommands();
+LettuceFutures.awaitAll(5, TimeUnit.SECONDS, futures.toArray(new RedisFuture[0]));
+    </pre>
+  </div>
+
+  <h4>11.2 MULTI/EXEC Transactions</h4>
+  <p>Redis transactions queue commands between MULTI and EXEC, executing them atomically (no other commands interleaved). However, Redis transactions do NOT support rollback on runtime errors (only syntax errors prevent EXEC). WATCH provides optimistic locking: if watched keys change before EXEC, the transaction aborts (returns nil).</p>
+
+  <div class="callout-insight">
+    <strong>MULTI/EXEC vs. Lua:</strong> Prefer Lua scripts over MULTI/EXEC for complex atomic operations. Lua executes server-side in a single call, avoiding the MULTI/EXEC command overhead and supporting conditional logic. MULTI/EXEC cannot branch — you must decide all commands upfront. Lua can read a value and conditionally modify other keys in a single atomic operation.
+  </div>
+
+  <h4>11.3 Lua Scripts</h4>
+  <div class="code-block">
+    <div class="code-label">Java — Lettuce Lua Script Execution</div>
+    <pre>
+// Script loaded once, executed by SHA1 hash (EVALSHA)
+String script = """
+    local current = redis.call('GET', KEYS[1])
+    if current == false then
+        redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+        return 1
+    elseif tonumber(current) &lt; tonumber(ARGV[3]) then
+        redis.call('INCR', KEYS[1])
+        return 2
+    else
+        return 0
+    end
+""";
+
+// Load script (returns SHA1)
+String sha = jedis.scriptLoad(script);
+
+// Execute by SHA (no network overhead of sending script)
+Object result = jedis.evalsha(sha,
+    List.of("counter:user:123"),
+    List.of("1", "3600", "100")
+);
+    </pre>
+  </div>
+
+  <h4>11.4 Keyspace Notifications</h4>
+  <p>Redis can publish notifications on key events (expiry, set, del, etc.) to pub/sub channels. Enable with <code>notify-keyspace-events Ex</code> (E=keyevent, x=expired). Useful for cache-invalidation events, session cleanup, and trigger-based workflows. However, <strong>keyspace notifications are not guaranteed delivery</strong> — if the subscriber is disconnected, events are lost. Not suitable for critical event processing.</p>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- 12. CACHE FAILURES                                                   -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <h3>12. Common Cache Failure Patterns &amp; Solutions</h3>
+
+  <h4>12.1 Cache Stampede (Thundering Herd / Dog-Pile)</h4>
+  <p>When a popular cached item expires, hundreds or thousands of requests simultaneously find a cache miss, all query the database simultaneously, overwhelming it. Classic example: a popular product page's cache expires at peak traffic.</p>
+
+  <div class="two-col">
+    <div>
+      <h4>Solution 1: Mutex/Lock on Miss</h4>
+      <div class="code-block">
+        <div class="code-label">Java — Lock on Cache Miss</div>
+        <pre>
+String value = redis.get(key);
+if (value == null) {
+    // Try to acquire lock
+    Boolean locked = redis.set(
+        "lock:" + key, "1", 
+        SetArgs.Builder.nx().ex(10));
+    if (Boolean.TRUE.equals(locked)) {
+        try {
+            value = db.query(key);
+            redis.setex(key, 3600, value);
+        } finally {
+            redis.del("lock:" + key);
+        }
+    } else {
+        // Another thread is loading — wait
+        Thread.sleep(50);
+        value = redis.get(key); // retry
+    }
+}
+        </pre>
+      </div>
+    </div>
+    <div>
+      <h4>Solution 2: Probabilistic Early Expiry</h4>
+      <div class="code-block">
+        <div class="code-label">Java — XFetch / Early Recompute</div>
+        <pre>
+// "XFetch" algorithm: recompute before expiry
+// with probability proportional to expiry closeness
+// Reduces stampede without locks
+
+long ttlMs = redis.pttl(key);
+long computeTimeMs = // last recompute duration
+double beta = 1.0; // tune higher = more aggressive
+
+double threshold = computeTimeMs * beta 
+    * Math.log(Math.random());
+
+// If -threshold > ttlMs: recompute now
+// (before other threads see cache miss)
+if (-threshold > ttlMs) {
+    String value = db.query(key);
+    redis.setex(key, 3600, value);
+    return value;
+}
+return redis.get(key);
+        </pre>
+      </div>
+    </div>
+  </div>
+
+  <div class="topic-card">
+    <h4>Solution 3: Background Refresh</h4>
+    <p>Set a shorter internal TTL alongside the actual TTL. When internal TTL expires, a background thread refreshes asynchronously. Clients always get a cached value (possibly slightly stale) while refresh happens in background. Libraries like Caffeine support this natively. In Redis, store the "refresh-at" timestamp alongside data and use a background scheduler.</p>
+  </div>
+
+  <h4>12.2 Cache Penetration</h4>
+  <p>Cache penetration occurs when requests are made for keys that do not exist in the database (e.g., attackers probing with random IDs). Every request misses the cache and hits the database.</p>
+
+  <div class="step-flow">
+    <div><strong>Solution 1: Cache null values.</strong> When DB returns no result, cache a null/empty marker with short TTL (e.g., 60s). Prevents repeated DB hits for the same non-existent key.</div>
+    <div><strong>Solution 2: Bloom Filter.</strong> Pre-populate a Redis Bloom filter (via RedisBloom module or manual bitmap) with all existing IDs. On cache miss, check Bloom filter before hitting DB. False positives are acceptable; false negatives are impossible. Massive reduction in DB penetration attacks.</div>
+    <div><strong>Solution 3: Request validation.</strong> Validate key format/range before cache/DB lookup. Malformed IDs (negative, too large, wrong format) can be rejected at application layer.</div>
+  </div>
+
+  <h4>12.3 Cache Avalanche</h4>
+  <p>Cache avalanche occurs when a large number of cached items expire simultaneously (e.g., all items cached during a batch load with the same TTL), causing a flood of simultaneous DB queries.</p>
+
+  <div class="step-flow">
+    <div><strong>Solution 1: TTL Jitter.</strong> Add random variation to TTL: <code>TTL = base_ttl + random(0, jitter_range)</code>. Distributes expirations over time instead of clustering them.</div>
+    <div><strong>Solution 2: Tiered cache.</strong> Use L1 (local in-process Caffeine cache, 30s TTL) → L2 (Redis, 1h TTL) → DB. Local cache absorbs traffic spikes even if Redis has issues.</div>
+    <div><strong>Solution 3: Circuit breaker around DB.</strong> Use Resilience4j to limit DB call rate. If DB is overwhelmed, return stale cached data (serve expired value) rather than timing out.</div>
+    <div><strong>Solution 4: Redis HA.</strong> Cache avalanche is worsened if Redis itself goes down. Use Redis Sentinel or Cluster to prevent total cache loss.</div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- REDIS VS MEMCACHED                                                   -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <h3>13. Redis vs. Memcached</h3>
+
+  <div class="comparison-table">
+    <table>
+      <thead>
+        <tr>
+          <th>Feature</th>
+          <th>Redis</th>
+          <th>Memcached</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Data Structures</strong></td>
+          <td>String, List, Hash, Set, ZSet, Bitmap, HLL, Stream, JSON (module)</td>
+          <td>String/binary only</td>
+        </tr>
+        <tr>
+          <td><strong>Persistence</strong></td>
+          <td>RDB + AOF + Hybrid</td>
+          <td>None (pure cache)</td>
+        </tr>
+        <tr>
+          <td><strong>Replication</strong></td>
+          <td>Built-in async replication</td>
+          <td>Not built-in (client-side)</td>
+        </tr>
+        <tr>
+          <td><strong>Cluster</strong></td>
+          <td>Redis Cluster (built-in)</td>
+          <td>Client-side consistent hashing</td>
+        </tr>
+        <tr>
+          <td><strong>Threading</strong></td>
+          <td>Single-threaded commands (6.0: threaded I/O)</td>
+          <td>Multi-threaded (true)</td>
+        </tr>
+        <tr>
+          <td><strong>Value Size</strong></td>
+          <td>512MB per value</td>
+          <td>1MB per value</td>
+        </tr>
+        <tr>
+          <td><strong>Lua Scripting</strong></td>
+          <td>Yes (EVAL/EVALSHA)</td>
+          <td>No</td>
+        </tr>
+        <tr>
+          <td><strong>Pub/Sub</strong></td>
+          <td>Yes</td>
+          <td>No</td>
+        </tr>
+        <tr>
+          <td><strong>Transactions</strong></td>
+          <td>MULTI/EXEC (optimistic WATCH)</td>
+          <td>CAS (Check-And-Set) only</td>
+        </tr>
+        <tr>
+          <td><strong>Memory Efficiency</strong></td>
+          <td>Good (jemalloc, compact encodings)</td>
+          <td>Excellent (slab allocator, simpler data)</td>
+        </tr>
+        <tr>
+          <td><strong>Best For</strong></td>
+          <td>Versatile: cache, queue, leaderboard, session, rate limiting</td>
+          <td>Simple string caching, highest raw throughput</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- PRODUCTION CONSIDERATIONS                                             -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <h3>14. Production Considerations &amp; Configuration</h3>
+
+  <div class="code-block">
+    <div class="code-label">redis.conf — Production-Grade Configuration</div>
+    <pre>
+# Memory
+maxmemory 12gb
+maxmemory-policy allkeys-lru
+maxmemory-samples 10           # Higher = more accurate LRU, more CPU
+
+# Persistence (Hybrid recommended)
+save ""                         # Disable standalone RDB saves
+aof-use-rdb-preamble yes       # Hybrid mode
+appendonly yes
+appendfsync everysec
+no-appendfsync-on-rewrite yes  # Don't block rewrites for fsync
+auto-aof-rewrite-percentage 100
+auto-aof-rewrite-min-size 64mb
+
+# Replication
+repl-diskless-sync yes         # RDB transferred directly over network (Redis 2.8+)
+repl-diskless-sync-delay 5     # Wait 5s for more replicas to connect
+repl-backlog-size 256mb        # Larger backlog = more partial resync tolerance
+min-replicas-to-write 1        # Refuse writes if no replica connected
+min-replicas-max-lag 10
+
+# Performance
+tcp-backlog 511
+hz 20                          # Background task frequency (default 10)
+dynamic-hz yes                 # Scale hz with client load
+lazyfree-lazy-eviction yes     # Lazy deletion in eviction
+lazyfree-lazy-expire yes       # Async expiry
+lazyfree-lazy-server-del yes
+
+# Disable THP (Transparent Huge Pages) — critical!
+# echo never > /sys/kernel/mm/transparent_hugepage/enabled
+# (Set at OS level, not in redis.conf)
+
+# Security
+requirepass your_strong_password
+rename-command FLUSHALL ""     # Disable dangerous commands in prod
+rename-command DEBUG ""
+bind 127.0.0.1 10.0.0.5       # Bind to specific interfaces only
+
+# Slow log
+slowlog-log-slower-than 10000  # Log commands taking > 10ms
+slowlog-max-len 1024
+    </pre>
+  </div>
+
+  <div class="metric-row">
+    <div>
+      <strong>&lt; 1ms</strong>
+      <span>P99 latency target for cache reads</span>
+    </div>
+    <div>
+      <strong>100K+</strong>
+      <span>Single-node ops/sec (single thread)</span>
+    </div>
+    <div>
+      <strong>16,384</strong>
+      <span>Hash slots in Redis Cluster</span>
+    </div>
+    <div>
+      <strong>512MB</strong>
+      <span>Max Redis value size</span>
+    </div>
+    <div>
+      <strong>~0.81%</strong>
+      <span>HyperLogLog standard error</span>
+    </div>
+  </div>
+
+  <h4>Production Monitoring Checklist</h4>
+  <div class="three-col">
+    <div>
+      <h4>Memory Metrics</h4>
+      <ul>
+        <li><code>used_memory_human</code> — actual usage</li>
+        <li><code>mem_fragmentation_ratio</code> — should be 1.0–1.5 (>1.5 = fragmentation)</li>
+        <li><code>evicted_keys</code> — should be 0 or minimal</li>
+        <li><code>maxmemory</code> vs <code>used_memory</code></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Performance Metrics</h4>
+      <ul>
+        <li><code>instantaneous_ops_per_sec</code></li>
+        <li><code>keyspace_hits</code> / <code>keyspace_misses</code> → hit rate</li>
+        <li><code>latest_fork_usec</code> — BGSAVE fork time</li>
+        <li><code>blocked_clients</code> — clients waiting on BLPOP etc.</li>
+      </ul>
+    </div>
+    <div>
+      <h4>Replication Metrics</h4>
+      <ul>
+        <li><code>master_repl_offset</code> vs <code>slave_repl_offset</code></li>
+        <li><code>slave_lag</code> — should be 0–1</li>
+        <li><code>repl_backlog_histlen</code> — backlog fill</li>
+        <li><code>aof_last_bgrewrite_status</code></li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- CLUSTER VS SENTINEL                                                  -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <h3>15. When to Use Sentinel vs. Cluster</h3>
+
+  <div class="comparison-table">
+    <table>
+      <thead>
+        <tr>
+          <th>Dimension</th>
+          <th>Redis Sentinel</th>
+          <th>Redis Cluster</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Primary Purpose</strong></td>
+          <td>High Availability (failover)</td>
+          <td>Horizontal Scalability + HA</td>
+        </tr>
+        <tr>
+          <td><strong>Data Distribution</strong></td>
+          <td>Single shard (all data on one primary)</td>
+          <td>Automatically sharded across N primaries</td>
+        </tr>
+        <tr>
+          <td><strong>Memory Limit</strong></td>
+          <td>Capped at single node RAM</td>
+          <td>Total RAM scales linearly with nodes</td>
+        </tr>
+        <tr>
+          <td><strong>Write Throughput</strong></td>
+          <td>Capped at single node</td>
+          <td>Scales with number of shard primaries</td>
+        </tr>
+        <tr>
+          <td><strong>Multi-key Commands</strong></td>
+          <td>All commands work normally</td>
+          <td>Multi-key ops require keys in same slot (use hash tags)</td>
+        </tr>
+        <tr>
+          <td><strong>Complexity</strong></td>
+          <td>Low — simple primary-replica setup</td>
+          <td>High — slot management, resharding, hash tags</td>
+        </tr>
+        <tr>
+          <td><strong>Lua Scripts</strong></td>
+          <td>Any keys</td>
+          <td>All keys must be in same slot</td>
+        </tr>
+        <tr>
+          <td><strong>Transactions</strong></td>
+          <td>Any keys in MULTI/EXEC</td>
+          <td>All keys must be in same slot</td>
+        </tr>
+        <tr>
+          <td><strong>Client Library Support</strong></td>
+          <td>Universal (Jedis, Lettuce, etc.)</td>
+          <td>Requires cluster-aware client</td>
+        </tr>
+        <tr>
+          <td><strong>Use When</strong></td>
+          <td>Dataset fits in one node (&lt;100GB), need HA</td>
+          <td>Dataset > single node, need horizontal scale</td>
+        </tr>
+        <tr>
+          <td><strong>Node Count</strong></td>
+          <td>1 primary + N replicas + 3+ sentinels</td>
+          <td>Min 3 primaries + 3 replicas = 6 nodes</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- INTERVIEW Q&A                                                        -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <h3>16. Interview Q&amp;A</h3>
+
+  <div class="qa-block">
+    <div class="qa-question">Q1: Why is Redis fast despite being single-threaded?</div>
+    <div class="qa-answer">
+      <p>Multiple compounding reasons: (1) <strong>All data is in RAM</strong> — RAM access is 100x faster than SSD. (2) <strong>No lock contention</strong> — multi-threaded systems waste significant CPU on mutex acquisition. (3) <strong>epoll I/O multiplexing</strong> — a single thread handles tens of thousands of connections without context switching overhead. (4) <strong>CPU cache efficiency</strong> — single thread's working set stays hot in L1/L2 cache. (5) <strong>Simple, optimized data structures</strong> — SDS, listpack, ziplist, skiplist are designed for cache-friendly memory layout. (6) <strong>Minimal system calls</strong> — pipelining further reduces per-command syscall overhead. The bottleneck in Redis is almost always network I/O, not CPU — threading wouldn't help.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q2: Explain the Redlock controversy. When should and shouldn't you use it?</div>
+    <div class="qa-answer">
+      <p>Martin Kleppmann's critique centers on Redlock's reliance on <strong>timing assumptions</strong>: it assumes clocks are roughly synchronized and processes don't pause. In reality: (1) GC pauses can stop a JVM process for seconds mid-lock. (2) A process acquires Redlock on 3/5 nodes; GC pauses it for 40s while TTL expires; another process acquires the lock; first process wakes up thinking it still holds the lock → two processes in the critical section simultaneously. The fix is fencing tokens: each lock acquisition gets a monotonic token; downstream services reject requests with older tokens. <strong>Use Redlock for:</strong> efficiency locks (deduplication, preventing redundant computation) where occasional double execution is acceptable. <strong>Don't use Redlock for:</strong> correctness locks (financial transactions, inventory decrements) where you need true mutual exclusion. Use ZooKeeper/etcd-based locks with fencing tokens instead.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q3: How do you solve a cache stampede? Walk through multiple strategies.</div>
+    <div class="qa-answer">
+      <p><strong>1. Mutex lock on miss:</strong> On cache miss, one thread acquires a Redis lock (SET NX EX), loads from DB, populates cache. Other threads wait and retry. Drawback: introduces latency for waiting threads. <strong>2. Probabilistic early expiry (XFetch):</strong> Before TTL expires, with probability proportional to how close we are to expiry × last recompute time, proactively recompute. Natural distribution prevents stampede. <strong>3. Background async refresh:</strong> Keep a "stale-after" timestamp; background thread refreshes before expiry; clients always get cached value. <strong>4. Local L1 cache:</strong> In-process Caffeine cache with 1-5s TTL absorbs repeated requests for the same key from the same JVM instance. <strong>5. Serve stale:</strong> Configure Redis to serve stale cached values while asynchronously reloading (not native Redis; implement in application layer). The best production solution is typically a combination: L1 Caffeine + background refresh + Bloom filter for penetration.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q4: When would you choose Redis Cluster over Sentinel?</div>
+    <div class="qa-answer">
+      <p>Choose <strong>Sentinel</strong> when: dataset fits in a single node's RAM (typically &lt;100GB after accounting for persistence overhead), you need simple HA without data distribution complexity, and you use multi-key operations/transactions across arbitrary keys heavily. Choose <strong>Cluster</strong> when: your dataset exceeds a single node's RAM, write throughput exceeds a single node's capacity (100K+ ops/sec sustained), or you need geographic distribution of data. Important caveat: Cluster restricts cross-slot multi-key operations. MGET, transactions, and Lua scripts all require keys in the same hash slot (use hash tags: <code>{user:123}.profile</code>). This can require significant application refactoring. At Stripe/FAANG scale, you'd typically see multiple Redis Sentinel setups for different use cases (rate limiting, sessions, features) rather than one giant Cluster, unless the use case truly requires it.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q5: What is the difference between RDB and AOF persistence? Which would you use in production?</div>
+    <div class="qa-answer">
+      <p><strong>RDB</strong> creates point-in-time binary snapshots via <code>fork()</code>+copy-on-write. Pro: fast restart, compact files, minimal write overhead. Con: potential loss of minutes of data if crash between snapshots. <strong>AOF</strong> appends every write command. With <code>everysec</code> fsync: max 1 second data loss, but larger files and slower restart (replaying all commands). <strong>Hybrid persistence</strong> (recommended): AOF rewrite writes an RDB preamble, then appends only commands since that snapshot. Combines fast restart with near-zero data loss. In production: enable hybrid with <code>aof-use-rdb-preamble yes</code>. Keep <code>appendfsync everysec</code>. Disable standalone RDB auto-saves (<code>save ""</code>) to avoid double persistence overhead. Also replicate to at least one replica — replication is your real-time durability layer, persistence is your recovery layer.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q6: How does Redis implement LRU eviction? Is it true LRU?</div>
+    <div class="qa-answer">
+      <p>Redis uses <strong>approximated LRU</strong>, not true LRU. True LRU requires a doubly-linked list of all keys ordered by access time, which would require extra memory per key and O(1) linked list operations on every GET/SET. Instead, Redis samples <code>maxmemory-samples</code> random keys (default 5) when eviction is needed and evicts the one with the oldest <code>lru_clock</code> timestamp (stored in 3 bytes of each robj). Higher sample count = better approximation (10 is nearly indistinguishable from true LRU in practice). Redis 4.0 added LFU — each key has a logarithmic access counter (Morris counter) plus a timestamp to decay frequency over time. LFU better handles skewed access patterns where some keys should stay cached despite not being accessed very recently. Use LFU with <code>allkeys-lfu</code> for Zipfian workloads (typical e-commerce product catalogs).</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q7: Explain PSYNC and when partial resync fails. What are the consequences?</div>
+    <div class="qa-answer">
+      <p>PSYNC is the replication protocol used since Redis 2.8. When a replica reconnects: it sends <code>PSYNC &lt;replicationID> &lt;offset></code>. The primary checks: is the replicationID mine (or my predecessor's via replid2)? Is the requested offset within the replication backlog? If yes → <strong>partial resync</strong>: send only commands from offset to current position. If no (backlog too small, different replicationID) → <strong>full resync</strong>: BGSAVE to generate RDB, send entire dataset. Full resync consequences: (1) CPU spike on primary from fork(), (2) memory pressure from copy-on-write, (3) network bandwidth burst (sending full RDB), (4) replica unavailable during load. Production solution: increase <code>repl-backlog-size</code> (default 1MB is tiny — set to 256MB–1GB for busy servers). Enable <code>repl-diskless-sync yes</code> to avoid disk I/O during RDB transfer.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q8: How would you implement a leaderboard for 10 million users in Redis?</div>
+    <div class="qa-answer">
+      <p>Use a <strong>Sorted Set</strong>: <code>ZADD leaderboard &lt;score> &lt;userId></code>. ZADD is O(log n). ZRANK/ZREVRANK gives rank in O(log n). ZRANGE with WITHSCORES gives top-N efficiently. For 10M users: the sorted set's internal skiplist + hashtable dual structure handles this well. Memory estimate: ~~150 bytes per entry × 10M = ~1.5GB. Optimization strategies: (1) Use user IDs (integers) as members — intset encoding applies if all integers, but won't for 10M entries (uses hashtable). (2) Separate full precision scores into shard keys if needed (weekly, monthly leaderboards). (3) Use ZADD NX to prevent score regression, or ZADD XX to only update existing. (4) For real-time updates, use Lua script to atomically update score and fetch new rank. (5) Cache top-100 separately with short TTL to serve frequent "top players" queries without ZRANGE on the full set.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q9: What is cache penetration, avalanche, and stampede? How do you solve each?</div>
+    <div class="qa-answer">
+      <p><strong>Penetration:</strong> Requests for keys that don't exist anywhere (cache miss + DB miss), often from attacks. Solutions: cache null values with short TTL; Bloom filter to reject unknown keys before DB lookup; input validation. <strong>Avalanche:</strong> Many keys expire simultaneously → DB flooded. Solutions: add random jitter to TTL (<code>TTL = base + random(0, 30%)</code>); L1 local cache as buffer; serve stale values with circuit breaker. <strong>Stampede (thundering herd):</strong> One popular key expires → many simultaneous misses → DB overloaded. Solutions: mutex/distributed lock on cache miss (only one loader); probabilistic early expiry (XFetch); background async refresh before expiry; local L1 cache with very short TTL absorbs inter-node duplication. In production, you typically combine all three: Bloom filter (penetration) + TTL jitter (avalanche) + local L1 cache + background refresh (stampede).</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q10: How do you design a rate limiter using Redis that handles 100K requests/sec?</div>
+    <div class="qa-answer">
+      <p>At 100K req/s, naïve approaches won't work. Here's a scalable design: <strong>Algorithm:</strong> Sliding window counter (not log) — uses only 2 integer keys per user per window, O(1) space and time. <strong>Implementation:</strong> Lua script for atomicity (single round-trip). Key structure: <code>rl:{user_id}:{window_bucket}</code>. <strong>Shard Redis keys:</strong> 100K req/s across a single Redis node is feasible (Redis handles 200K+ simple ops/sec), but at higher scale, partition rate limit keys across cluster nodes by user_id. <strong>Local short-circuit:</strong> Track a local in-process counter (atomic integer) per user for the last 100ms. If clearly under limit, skip Redis check entirely. Only query Redis at boundaries. <strong>Token bucket for burst:</strong> Token bucket allows bursting (e.g., 100 tokens, refill 10/sec) without penalizing occasional spikes. Store bucket state in a Redis Hash (tokens + last_refill). <strong>Failure mode:</strong> If Redis is down, fail-open (allow all requests) or fail-closed (block all) depending on security requirements. Circuit breaker around Redis client.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q11: What happens during a Redis Cluster resharding? How does the ASKING command work?</div>
+    <div class="qa-answer">
+      <p>Resharding moves hash slots from one node to another (e.g., when adding a new node). Process: (1) Source node's slot state is set to MIGRATING; target node's slot state is IMPORTING. (2) Keys are migrated one by one using MIGRATE command (atomic: source DEL + target SET). (3) During migration, if a key is still on the source: source serves it normally. (4) If key has already migrated to target: source returns -ASK redirect. (5) Client receives ASK → sends ASKING command to target node (one-time permit to serve importing slot) → sends original command. (6) Unlike MOVED (which updates client's slot map), ASK is temporary — client still thinks source owns the slot until migration completes. (7) When all keys migrated: slot ownership officially transferred, source returns MOVED for any remaining requests, clients update their slot map permanently. This allows zero-downtime resharding with seamless client experience via cluster-aware drivers.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q12: How would you implement a pub/sub system with delivery guarantees using Redis Streams?</div>
+    <div class="qa-answer">
+      <p>Redis Streams (XADD/XREAD) provide a persistent, consumer-group-aware log — superior to basic pub/sub for guaranteed delivery. Design: <strong>Producer:</strong> <code>XADD events * field1 val1 field2 val2</code> (auto-generates ID). <strong>Consumer Group:</strong> <code>XGROUP CREATE events workers $ MKSTREAM</code>. Multiple consumers in a group each get non-overlapping messages. <strong>Consumer:</strong> <code>XREADGROUP GROUP workers consumer1 COUNT 10 BLOCK 5000 STREAMS events ></code> (the <code>></code> means new, undelivered messages). <strong>ACK:</strong> After processing: <code>XACK events workers &lt;message_id></code>. Unacknowledged messages remain in the Pending Entry List (PEL). <strong>Recovery:</strong> <code>XAUTOCLAIM</code> (Redis 6.2+) automatically reassigns stale pending messages to other consumers. <strong>Trade-offs vs. Kafka:</strong> Redis Streams lacks multi-partition parallelism, consumer group offset persistence across restarts (until XGROUP SETID), and log compaction. For &lt;100K msg/s with simple delivery semantics, Redis Streams is operationally simpler than Kafka.</p>
+    </div>
+  </div>
+
+  <div class="callout-production">
+    <strong>Senior Engineer Insight — Redis at FAANG Scale:</strong> At companies like Twitter, Discord, and Airbnb, Redis clusters commonly handle 1M+ ops/sec across dozens of nodes. Key lessons from these deployments: (1) Avoid KEYS * in production — use SCAN with cursor instead. (2) Large value sizes (>1MB) cause latency spikes for all clients due to single-threaded processing. (3) Monitor for hot keys with <code>redis-cli --hotkeys</code> (requires LFU eviction). (4) Use Redis client-side caching (RESP3 protocol) to cache values in JVM heap, getting Redis push notifications on invalidation — reduces Redis ops by 10x for read-heavy workloads. (5) In Cluster mode, test with cluster-aware clients using realistic key distributions before going to production — hash slot distribution issues are hard to debug under production load.
+  </div>
+
+</section>

@@ -1,0 +1,306 @@
+<section id="advanced-spring-ecosystem" class="section">
+  <div class="chapter-header">
+    <h2>Chapter: Advanced Spring Ecosystem & Internals</h2>
+    <div class="chapter-meta">
+      <span class="badge">Senior/Staff Level</span>
+      <span class="tag">Spring Boot</span>
+      <span class="tag">WebFlux</span>
+      <span class="tag">AOP</span>
+      <span class="tag">Transactions</span>
+      <span class="tag">Micrometer</span>
+    </div>
+  </div>
+
+  <div class="callout-insight">
+    <strong>Staff Engineer Perspective:</strong> Beyond basic CRUD applications, Spring becomes a complex orchestrator of proxies, thread locals, and reactive event loops. Mastering Spring at a Staff level means understanding exactly what the framework is doing behind the annotations, how to tune its performance for millions of requests, and identifying architectural mismatches like using WebFlux with blocking I/O.
+  </div>
+
+  <!-- TOPIC 1: WEBFLUX & REACTIVE PROGRAMMING -->
+  <h3>1. Spring WebFlux & Reactive Programming</h3>
+  <p>
+    Spring WebFlux is a non-blocking web framework built from the ground up to handle massive concurrency with a small number of threads. It implements the Reactive Streams specification using Project Reactor.
+  </p>
+
+  <h4>The Threading Model: Netty Event Loop vs Tomcat Thread-per-Request</h4>
+  <p>
+    The fundamental difference between Spring MVC and WebFlux lies in their threading models. Spring MVC running on Tomcat typically allocates one thread per incoming request. When that thread performs I/O (like a database call), it blocks. Conversely, WebFlux running on Netty uses an Event Loop architecture. A very small number of threads (usually matching the CPU core count) handle all incoming requests and delegate I/O to asynchronous handlers, never blocking.
+  </p>
+
+  <div class="diagram-container">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 450" width="100%" height="100%">
+      <rect width="900" height="450" fill="#1a1a2e" rx="10"/>
+      
+      <!-- Tomcat Side -->
+      <text x="225" y="40" fill="#ffffff" font-family="sans-serif" font-size="20" font-weight="bold" text-anchor="middle">Tomcat: Thread-per-Request</text>
+      <rect x="30" y="70" width="390" height="340" fill="#292942" rx="5"/>
+      <path d="M 10 150 L 30 150" stroke="#00d2ff" stroke-width="2" marker-end="url(#arrow)"/>
+      <path d="M 10 250 L 30 250" stroke="#00d2ff" stroke-width="2" marker-end="url(#arrow)"/>
+      <path d="M 10 330 L 30 330" stroke="#00d2ff" stroke-width="2" marker-end="url(#arrow)"/>
+      
+      <g transform="translate(60, 100)">
+        <rect width="320" height="60" fill="#e0125a" rx="5"/>
+        <text x="160" y="35" fill="#ffffff" font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle">Thread 1 (Blocked waiting for DB)</text>
+      </g>
+      <g transform="translate(60, 180)">
+        <rect width="320" height="60" fill="#e0125a" rx="5"/>
+        <text x="160" y="35" fill="#ffffff" font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle">Thread 2 (Blocked waiting for API)</text>
+      </g>
+      <g transform="translate(60, 260)">
+        <rect width="320" height="60" fill="#3a3a5c" rx="5"/>
+        <text x="160" y="35" fill="#ffffff" font-family="sans-serif" font-size="14" text-anchor="middle">Thread N (Processing CPU Task)</text>
+      </g>
+      <text x="225" y="380" fill="#a0a0c0" font-family="sans-serif" font-size="14" text-anchor="middle">Context switching overhead & High memory footprint</text>
+
+      <!-- Divider -->
+      <line x1="450" y1="20" x2="450" y2="430" stroke="#3a3a5c" stroke-width="2" stroke-dasharray="5 5"/>
+
+      <!-- Netty Side -->
+      <text x="675" y="40" fill="#ffffff" font-family="sans-serif" font-size="20" font-weight="bold" text-anchor="middle">Netty: Event Loop</text>
+      <rect x="480" y="70" width="390" height="340" fill="#292942" rx="5"/>
+      <path d="M 455 150 L 480 150" stroke="#00d2ff" stroke-width="2" marker-end="url(#arrow)"/>
+      <path d="M 455 210 L 480 210" stroke="#00d2ff" stroke-width="2" marker-end="url(#arrow)"/>
+      <path d="M 455 270 L 480 270" stroke="#00d2ff" stroke-width="2" marker-end="url(#arrow)"/>
+
+      <!-- Event Loop Graphic -->
+      <g transform="translate(540, 140)">
+        <circle cx="100" cy="100" r="70" fill="none" stroke="#00d2ff" stroke-width="6" stroke-dasharray="20 10"/>
+        <!-- Arrowhead on circle -->
+        <path d="M 155 45 L 175 65 L 155 85" fill="none" stroke="#00d2ff" stroke-width="6"/>
+        <text x="100" y="95" fill="#ffffff" font-family="sans-serif" font-size="16" font-weight="bold" text-anchor="middle">Event Loop</text>
+        <text x="100" y="120" fill="#a0a0c0" font-family="sans-serif" font-size="12" text-anchor="middle">(1-2 Threads/Core)</text>
+      </g>
+      
+      <!-- Async Boundaries -->
+      <g transform="translate(730, 110)">
+        <rect width="110" height="40" fill="#3a3a5c" rx="5"/>
+        <text x="55" y="25" fill="#ffffff" font-family="sans-serif" font-size="12" text-anchor="middle">Async DB Driver</text>
+      </g>
+      <g transform="translate(730, 190)">
+        <rect width="110" height="40" fill="#3a3a5c" rx="5"/>
+        <text x="55" y="25" fill="#ffffff" font-family="sans-serif" font-size="12" text-anchor="middle">WebClient I/O</text>
+      </g>
+      <g transform="translate(730, 270)">
+        <rect width="110" height="40" fill="#3a3a5c" rx="5"/>
+        <text x="55" y="25" fill="#ffffff" font-family="sans-serif" font-size="12" text-anchor="middle">Redis Reactive</text>
+      </g>
+
+      <!-- Connecting Lines -->
+      <path d="M 710 130 L 730 130" stroke="#00d2ff" stroke-width="2" marker-end="url(#arrow)"/>
+      <path d="M 710 210 L 730 210" stroke="#00d2ff" stroke-width="2" marker-end="url(#arrow)"/>
+      <path d="M 710 290 L 730 290" stroke="#00d2ff" stroke-width="2" marker-end="url(#arrow)"/>
+
+      <text x="675" y="380" fill="#a0a0c0" font-family="sans-serif" font-size="14" text-anchor="middle">Minimal memory footprint & High throughput</text>
+
+      <defs>
+        <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto" markerUnits="strokeWidth">
+          <path d="M0,0 L0,6 L9,3 z" fill="#00d2ff" />
+        </marker>
+      </defs>
+    </svg>
+  </div>
+
+  <h4>Project Reactor: Mono, Flux, and Backpressure</h4>
+  <p>
+    Reactor provides two main composable publishers: <code>Mono&lt;T></code> (0 or 1 element) and <code>Flux&lt;T></code> (0 to N elements). Backpressure is a first-class citizen in this model: it allows consumers to signal upstream how much data they can handle, preventing OutOfMemory errors in fast-producer/slow-consumer scenarios.
+  </p>
+
+  <div class="callout-production">
+    <strong>When NOT to use WebFlux:</strong> 
+    Never use WebFlux if your stack relies on blocking dependencies like JDBC (use R2DBC instead), legacy APIs, or heavy CPU-bound processing. A single blocking call on the Event Loop thread will stall the entire application. If you <em>must</em> perform a blocking call, wrap it in a dedicated thread pool using <code>Mono.fromCallable().subscribeOn(Schedulers.boundedElastic())</code>.
+  </div>
+
+  <!-- TOPIC 2: ADVANCED AOP INTERNALS -->
+  <h3>2. Advanced Spring AOP Internals</h3>
+  <p>
+    Spring AOP heavily relies on proxies. When you annotate a class with <code>@Transactional</code>, <code>@Async</code>, or <code>@Cacheable</code>, Spring doesn't execute your class directly; it injects a proxy wrapping your target object.
+  </p>
+
+  <h4>CGLIB vs JDK Dynamic Proxies</h4>
+  <table class="comparison-table">
+    <thead>
+      <tr>
+        <th>Aspect</th>
+        <th>JDK Dynamic Proxies</th>
+        <th>CGLIB Proxies</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Prerequisite</strong></td>
+        <td>Target <strong>must</strong> implement at least one interface.</td>
+        <td>Target does not need to implement an interface.</td>
+      </tr>
+      <tr>
+        <td><strong>Mechanism</strong></td>
+        <td>Generates a class implementing the interfaces and delegating via <code>InvocationHandler</code>.</td>
+        <td>Generates a subclass of the target class by manipulating bytecode (ASM).</td>
+      </tr>
+      <tr>
+        <td><strong>Limitations</strong></td>
+        <td>Can only proxy methods defined in the interface.</td>
+        <td>Cannot proxy <code>final</code> classes or <code>final</code> methods.</td>
+      </tr>
+      <tr>
+        <td><strong>Spring Default</strong></td>
+        <td>Was default for interface-based beans prior to Spring Boot 2.0.</td>
+        <td>Default since Spring Boot 2.0 (via <code>proxyTargetClass=true</code>).</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h4>The Self-Invocation Proxy Bypass Issue</h4>
+  <p>
+    Because Spring AOP works via proxy wrappers, calling a proxied method from <em>within the same class</em> bypasses the proxy. Thus, aspects like <code>@Transactional</code> won't trigger.
+  </p>
+<pre><code class="language-java">@Service
+public class OrderService {
+    
+    public void processOrder() {
+        // BUG: This self-invocation bypasses the proxy!
+        // The transaction aspect will NOT be applied here.
+        updateInventory(); 
+    }
+
+    @Transactional
+    public void updateInventory() {
+        // DB operations...
+    }
+}
+</code></pre>
+
+  <p><strong>Fixing the issue:</strong></p>
+  <ul class="step-flow">
+    <li><strong>Approach 1 (Refactoring - Recommended):</strong> Move the <code>@Transactional</code> method to a separate service/component class.</li>
+    <li><strong>Approach 2 (AopContext):</strong> Enable <code>@EnableAspectJAutoProxy(exposeProxy = true)</code> and cast <code>((OrderService) AopContext.currentProxy()).updateInventory();</code>. <em>(Warning: Couples your code to Spring AOP).</em></li>
+    <li><strong>Approach 3 (Self-Injection):</strong> Inject <code>@Autowired @Lazy OrderService self;</code> and call <code>self.updateInventory()</code>.</li>
+    <li><strong>Approach 4 (AspectJ Load-Time Weaving):</strong> Use AspectJ weaving instead of Spring proxy-based AOP. Weaving modifies the actual bytecode, meaning self-invocations <em>are</em> intercepted.</li>
+  </ul>
+
+  <!-- TOPIC 3: ADVANCED TRANSACTIONS -->
+  <h3>3. Advanced Transactions</h3>
+  <p>
+    Spring simplifies transaction management, but misunderstanding <code>Propagation</code> levels leads to deadlocks, dirty reads, and split-brain states across microservices.
+  </p>
+
+  <h4>Transaction Propagation Deep Dive</h4>
+  <div class="topic-grid">
+    <div class="topic-card">
+      <h5>REQUIRED (Default)</h5>
+      <p>Joins the existing transaction if one exists; otherwise, creates a new one. Best for most service-to-service calls.</p>
+    </div>
+    <div class="topic-card">
+      <h5>REQUIRES_NEW</h5>
+      <p>Suspends the current transaction and strictly creates a new physical transaction. Use for independent audit logs or notifications that must commit even if the parent fails.</p>
+    </div>
+    <div class="topic-card">
+      <h5>NESTED</h5>
+      <p>Creates a savepoint within the existing transaction. If the nested method fails, it rolls back to the savepoint without affecting the outer transaction. <em>(Requires JDBC 3.0+ support).</em></p>
+    </div>
+    <div class="topic-card">
+      <h5>MANDATORY</h5>
+      <p>Throws an exception if no active transaction exists. Useful for DAO layers that must never be called independently.</p>
+    </div>
+    <div class="topic-card">
+      <h5>SUPPORTS</h5>
+      <p>Executes within a transaction if one exists, otherwise executes non-transactionally. Useful for read-only methods.</p>
+    </div>
+    <div class="topic-card">
+      <h5>NEVER / NOT_SUPPORTED</h5>
+      <p><strong>NEVER</strong> throws an exception if a tx exists. <strong>NOT_SUPPORTED</strong> suspends the active tx and executes non-transactionally (useful for expensive non-DB operations like RPC calls to avoid locking connection pool).</p>
+    </div>
+  </div>
+
+  <h4>Programmatic Transactions & Deadlocks</h4>
+  <p>
+    Declarative <code>@Transactional</code> is not always granular enough. If a method makes a slow external API call within a transactional block, it hogs the connection pool, leading to connection starvation and deadlocks under load. Use <code>TransactionTemplate</code> to scope transactions strictly around database operations.
+  </p>
+<pre><code class="language-java">@Service
+public class PaymentService {
+    private final TransactionTemplate transactionTemplate;
+    
+    public void processPayment(Order order) {
+        // 1. Slow, non-DB network call BEFORE the transaction starts
+        PaymentResult result = thirdPartyGateway.charge(order.getAmount());
+        
+        // 2. Fast DB operation wrapped in precise programmatic tx
+        transactionTemplate.execute(status -> {
+            try {
+                orderRepository.updateStatus(order.getId(), result.getStatus());
+                return null; // Return value if needed
+            } catch (Exception e) {
+                status.setRollbackOnly();
+                throw e;
+            }
+        });
+    }
+}
+</code></pre>
+
+  <!-- TOPIC 4: SPRING BOOT ACTUATOR & MICROMETER -->
+  <h3>4. Spring Boot Actuator & Micrometer</h3>
+  <p>
+    Observability is mandatory for Staff engineers. Spring Boot Actuator provides production-ready endpoints, while Micrometer serves as a vendor-neutral metrics facade (like SLF4J for metrics).
+  </p>
+
+  <h4>Micrometer Dimensions: Gauge vs Counter vs Timer</h4>
+  <ul class="step-flow">
+    <li><strong>Counter:</strong> A strictly increasing value. Use for tracking request counts, error counts, or completed jobs.</li>
+    <li><strong>Gauge:</strong> Represents a value that can go up and down. Use for current thread pool size, queue size, or memory usage. <em>(Do not use Gauges for counting events!).</em></li>
+    <li><strong>Timer:</strong> Measures both the rate of events and the duration of those events. Essential for API latency tracking (generates count, total time, and max percentiles like p95/p99).</li>
+  </ul>
+
+  <h4>Distributed Tracing with Micrometer Tracing (formerly Sleuth)</h4>
+  <p>
+    With the migration to Spring Boot 3, Spring Cloud Sleuth was replaced by Micrometer Tracing. It injects a Trace ID (representing a complete request lifecycle across microservices) and a Span ID (representing a single logical operation or hop) into MDC (Mapped Diagnostic Context) for logging, and seamlessly propagates them over HTTP headers (W3C Trace Context) to backend systems like Zipkin or OpenTelemetry.
+  </p>
+
+  <!-- INTERVIEW EXPECTATIONS -->
+  <h3>5. Interview Expectations & Hard Questions</h3>
+
+  <div class="qa-block">
+    <div class="qa-question">
+      <strong>Q1:</strong> You have an <code>@Async</code> method inside a component, and another method in the same class calls it. You notice the method is executing synchronously on the main thread. Why?
+    </div>
+    <div class="qa-answer">
+      This is the classic self-invocation proxy bypass issue. Spring processes annotations like <code>@Async</code> and <code>@Transactional</code> by wrapping the bean in a CGLIB or JDK dynamic proxy. When method A calls method B inside the same class, it relies on the internal <code>this</code> reference, bypassing the proxy logic entirely. To fix it, you either move the method to a different bean, inject the class into itself via <code>@Lazy</code>, or switch to AspectJ Load-Time Weaving.
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">
+      <strong>Q2:</strong> What is the exact difference between <code>Propagation.REQUIRES_NEW</code> and <code>Propagation.NESTED</code>? When would you use one over the other?
+    </div>
+    <div class="qa-answer">
+      <code>REQUIRES_NEW</code> suspends the current transaction and opens a completely separate, independent database transaction. If the inner transaction commits, it remains committed even if the outer transaction later rolls back. (Useful for audit logging). <br><br>
+      <code>NESTED</code> uses a single physical database transaction but creates a JDBC Savepoint. If the nested block throws an exception, it rolls back only to the savepoint, allowing the outer transaction to catch the exception and potentially commit its own work. If the outer transaction rolls back, the nested work is also rolled back.
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">
+      <strong>Q3:</strong> You are migrating a Spring MVC app to WebFlux to handle higher concurrency. However, one of your legacy libraries uses blocking JDBC calls. What happens if you run this in WebFlux, and how should you handle it?
+    </div>
+    <div class="qa-answer">
+      If a blocking JDBC call executes on the Netty Event Loop, it will block one of the very few (often just 4 or 8) worker threads. If a few requests do this simultaneously, the entire application will grind to a halt, causing a complete denial of service. To handle it, the blocking call must be offloaded to a separate, bounded thread pool using <code>Mono.fromCallable(() -> jdbcCall()).subscribeOn(Schedulers.boundedElastic())</code>.
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">
+      <strong>Q4:</strong> We have a high-throughput Spring Boot service generating thousands of custom metrics per second via Micrometer. Will this degrade application performance? How does Micrometer handle this under the hood?
+    </div>
+    <div class="qa-answer">
+      Micrometer is designed for high performance and minimal overhead. It avoids locking and heavy synchronization by using non-blocking, atomic structures (like high-performance counters). Furthermore, it doesn't push metrics continuously on every event; rather, it uses a dimensional, step-based registry. The monitoring system (like Prometheus) scrapes the current aggregated values asynchronously at intervals (e.g., every 30 seconds), so the application simply increments atomic variables in memory, decoupling measurement from reporting.
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">
+      <strong>Q5:</strong> You upgrade a library and suddenly Spring fails to start with a proxy creation exception mentioning a <code>final</code> method. What is happening fundamentally?
+    </div>
+    <div class="qa-answer">
+      Since Spring Boot 2.x, Spring defaults to using CGLIB to proxy classes directly (rather than requiring JDK dynamic proxies which only work against interfaces). CGLIB achieves this by generating a subclass of your target bean at runtime using bytecode manipulation (ASM). Because standard Java rules apply to the generated subclass, it cannot override a method marked as <code>final</code>. If a bean has a <code>final</code> method annotated with <code>@Transactional</code> or similar, CGLIB fails. The solution is to remove the <code>final</code> keyword or switch to interface-based JDK proxies.
+    </div>
+  </div>
+
+</section>

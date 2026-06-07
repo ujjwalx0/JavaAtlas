@@ -1,0 +1,2285 @@
+<!-- ============================================================
+     CHAPTER 12: OBSERVABILITY & SRE
+     ============================================================ -->
+<section id="ch-observability">
+  <div class="chapter-header">
+    <div class="chapter-meta">Chapter 12 · Observability &amp; SRE</div>
+    <h2>Observability &amp; Site Reliability Engineering</h2>
+    <p>
+      Modern distributed systems fail in ways no one anticipates. Observability is the discipline of
+      instrumenting systems so that any internal state can be inferred from external outputs—without
+      shipping a new binary. For FAANG-calibre interviews, you must articulate not just <em>what</em>
+      these tools do, but <em>why</em> they are structured the way they are, what trade-offs they encode,
+      and how SRE principles translate to production decisions.
+    </p>
+    <div class="topic-grid">
+      <div class="topic-card">Metrics &amp; Prometheus</div>
+      <div class="topic-card">Structured Logging &amp; ELK</div>
+      <div class="topic-card">Distributed Tracing &amp; OTel</div>
+      <div class="topic-card">SLI / SLO / SLA</div>
+      <div class="topic-card">Alerting &amp; Error Budgets</div>
+      <div class="topic-card">Grafana RED/USE Methods</div>
+      <div class="topic-card">Incident &amp; Postmortem</div>
+      <div class="topic-card">PagerDuty &amp; Runbooks</div>
+    </div>
+  </div>
+
+  <!-- ── 12.1 THE THREE PILLARS ── -->
+  <h3>12.1 The Three Pillars of Observability</h3>
+  <p>
+    Coined in the context of distributed systems by Charity Majors, the three pillars model
+    recognises that <strong>metrics</strong>, <strong>logs</strong>, and <strong>traces</strong>
+    each answer a fundamentally different investigative question. No single pillar subsumes the
+    others—they are complementary and form an interlocking feedback loop during incident response.
+  </p>
+
+  <!-- Three Pillars SVG Architecture -->
+  <div class="diagram-container">
+    <svg viewBox="0 0 900 460" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:900px">
+      <defs>
+        <linearGradient id="bgGrad12" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" style="stop-color:#1a1a2e;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#16213e;stop-opacity:1"/>
+        </linearGradient>
+        <marker id="arr12" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+          <path d="M0,0 L0,6 L8,3 z" fill="#64b5f6"/>
+        </marker>
+        <marker id="arrG12" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+          <path d="M0,0 L0,6 L8,3 z" fill="#81c784"/>
+        </marker>
+        <marker id="arrO12" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+          <path d="M0,0 L0,6 L8,3 z" fill="#ffb74d"/>
+        </marker>
+      </defs>
+      <rect width="900" height="460" fill="url(#bgGrad12)" rx="12"/>
+
+      <!-- Title -->
+      <text x="450" y="36" fill="#e2e8f0" font-size="16" font-weight="bold" text-anchor="middle" font-family="monospace">Three Pillars of Observability</text>
+
+      <!-- Pillar 1: Metrics -->
+      <rect x="40" y="70" width="240" height="300" rx="10" fill="#0f3460" stroke="#64b5f6" stroke-width="2"/>
+      <rect x="40" y="70" width="240" height="44" rx="10" fill="#1565c0"/>
+      <text x="160" y="98" fill="#64b5f6" font-size="14" font-weight="bold" text-anchor="middle" font-family="monospace">📊 METRICS</text>
+      <text x="160" y="130" fill="#90caf9" font-size="11" text-anchor="middle" font-family="sans-serif">Answers: "Is something wrong?"</text>
+      <text x="160" y="148" fill="#b0bec5" font-size="10" text-anchor="middle" font-family="sans-serif">Aggregated numerical measurements</text>
+      <!-- metric types -->
+      <rect x="56" y="160" width="208" height="22" rx="4" fill="#0d47a1" opacity="0.7"/>
+      <text x="160" y="175" fill="#64b5f6" font-size="10" text-anchor="middle" font-family="monospace">Counter — monotonically increasing</text>
+      <rect x="56" y="188" width="208" height="22" rx="4" fill="#0d47a1" opacity="0.7"/>
+      <text x="160" y="203" fill="#64b5f6" font-size="10" text-anchor="middle" font-family="monospace">Gauge — point-in-time snapshot</text>
+      <rect x="56" y="216" width="208" height="22" rx="4" fill="#0d47a1" opacity="0.7"/>
+      <text x="160" y="231" fill="#64b5f6" font-size="10" text-anchor="middle" font-family="monospace">Histogram — bucketed distribution</text>
+      <rect x="56" y="244" width="208" height="22" rx="4" fill="#0d47a1" opacity="0.7"/>
+      <text x="160" y="259" fill="#64b5f6" font-size="10" text-anchor="middle" font-family="monospace">Summary — quantiles (client-side)</text>
+      <text x="160" y="292" fill="#b0bec5" font-size="9.5" text-anchor="middle" font-family="sans-serif">Tools: Prometheus, StatsD,</text>
+      <text x="160" y="306" fill="#b0bec5" font-size="9.5" text-anchor="middle" font-family="sans-serif">Datadog, CloudWatch</text>
+      <text x="160" y="330" fill="#81c784" font-size="9" text-anchor="middle" font-family="sans-serif">Low cardinality · cheap to store</text>
+      <text x="160" y="344" fill="#81c784" font-size="9" text-anchor="middle" font-family="sans-serif">Alerting &amp; dashboards base</text>
+
+      <!-- Pillar 2: Logs -->
+      <rect x="330" y="70" width="240" height="300" rx="10" fill="#0f3460" stroke="#81c784" stroke-width="2"/>
+      <rect x="330" y="70" width="240" height="44" rx="10" fill="#2e7d32"/>
+      <text x="450" y="98" fill="#81c784" font-size="14" font-weight="bold" text-anchor="middle" font-family="monospace">📜 LOGS</text>
+      <text x="450" y="130" fill="#a5d6a7" font-size="11" text-anchor="middle" font-family="sans-serif">Answers: "What happened exactly?"</text>
+      <text x="450" y="148" fill="#b0bec5" font-size="10" text-anchor="middle" font-family="sans-serif">Discrete timestamped events</text>
+      <rect x="346" y="160" width="208" height="22" rx="4" fill="#1b5e20" opacity="0.7"/>
+      <text x="450" y="175" fill="#81c784" font-size="10" text-anchor="middle" font-family="monospace">Structured JSON (machine-readable)</text>
+      <rect x="346" y="188" width="208" height="22" rx="4" fill="#1b5e20" opacity="0.7"/>
+      <text x="450" y="203" fill="#81c784" font-size="10" text-anchor="middle" font-family="monospace">Correlation IDs (trace linkage)</text>
+      <rect x="346" y="216" width="208" height="22" rx="4" fill="#1b5e20" opacity="0.7"/>
+      <text x="450" y="231" fill="#81c784" font-size="10" text-anchor="middle" font-family="monospace">Log levels: ERROR/WARN/INFO/DEBUG</text>
+      <rect x="346" y="244" width="208" height="22" rx="4" fill="#1b5e20" opacity="0.7"/>
+      <text x="450" y="259" fill="#81c784" font-size="10" text-anchor="middle" font-family="monospace">Retention policies (cost vs utility)</text>
+      <text x="450" y="292" fill="#b0bec5" font-size="9.5" text-anchor="middle" font-family="sans-serif">Tools: ELK Stack, Loki,</text>
+      <text x="450" y="306" fill="#b0bec5" font-size="9.5" text-anchor="middle" font-family="sans-serif">Splunk, Fluentd, Papertrail</text>
+      <text x="450" y="330" fill="#ffb74d" font-size="9" text-anchor="middle" font-family="sans-serif">High cardinality · expensive at scale</text>
+      <text x="450" y="344" fill="#81c784" font-size="9" text-anchor="middle" font-family="sans-serif">Rich context · debugging detail</text>
+
+      <!-- Pillar 3: Traces -->
+      <rect x="620" y="70" width="240" height="300" rx="10" fill="#0f3460" stroke="#ffb74d" stroke-width="2"/>
+      <rect x="620" y="70" width="240" height="44" rx="10" fill="#e65100"/>
+      <text x="740" y="98" fill="#ffb74d" font-size="14" font-weight="bold" text-anchor="middle" font-family="monospace">🔍 TRACES</text>
+      <text x="740" y="130" fill="#ffcc80" font-size="11" text-anchor="middle" font-family="sans-serif">Answers: "Where did the time go?"</text>
+      <text x="740" y="148" fill="#b0bec5" font-size="10" text-anchor="middle" font-family="sans-serif">Request flow across services</text>
+      <rect x="636" y="160" width="208" height="22" rx="4" fill="#bf360c" opacity="0.7"/>
+      <text x="740" y="175" fill="#ffb74d" font-size="10" text-anchor="middle" font-family="monospace">Span = unit of work with duration</text>
+      <rect x="636" y="188" width="208" height="22" rx="4" fill="#bf360c" opacity="0.7"/>
+      <text x="740" y="203" fill="#ffb74d" font-size="10" text-anchor="middle" font-family="monospace">Trace = DAG of related spans</text>
+      <rect x="636" y="216" width="208" height="22" rx="4" fill="#bf360c" opacity="0.7"/>
+      <text x="740" y="231" fill="#ffb74d" font-size="10" text-anchor="middle" font-family="monospace">Context propagation (W3C headers)</text>
+      <rect x="636" y="244" width="208" height="22" rx="4" fill="#bf360c" opacity="0.7"/>
+      <text x="740" y="259" fill="#ffb74d" font-size="10" text-anchor="middle" font-family="monospace">Sampling (head / tail / adaptive)</text>
+      <text x="740" y="292" fill="#b0bec5" font-size="9.5" text-anchor="middle" font-family="sans-serif">Tools: Jaeger, Zipkin,</text>
+      <text x="740" y="306" fill="#b0bec5" font-size="9.5" text-anchor="middle" font-family="sans-serif">Tempo, AWS X-Ray, Datadog</text>
+      <text x="740" y="330" fill="#ffb74d" font-size="9" text-anchor="middle" font-family="sans-serif">Medium cardinality · sampling needed</text>
+      <text x="740" y="344" fill="#81c784" font-size="9" text-anchor="middle" font-family="sans-serif">Latency attribution · dep mapping</text>
+
+      <!-- Overlap arrows / correlation lines -->
+      <line x1="280" y1="220" x2="330" y2="220" stroke="#64b5f6" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr12)"/>
+      <line x1="570" y1="220" x2="620" y2="220" stroke="#81c784" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrG12)"/>
+
+      <!-- Bottom: correlation label -->
+      <text x="305" y="215" fill="#90caf9" font-size="9" text-anchor="middle" font-family="monospace">correlate</text>
+      <text x="595" y="215" fill="#a5d6a7" font-size="9" text-anchor="middle" font-family="monospace">link spans</text>
+
+      <!-- Bottom unified layer -->
+      <rect x="40" y="390" width="820" height="46" rx="8" fill="#0d47a1" stroke="#42a5f5" stroke-width="1"/>
+      <text x="450" y="408" fill="#90caf9" font-size="11" font-weight="bold" text-anchor="middle" font-family="monospace">OpenTelemetry SDK — Unified Instrumentation Layer</text>
+      <text x="450" y="425" fill="#b0bec5" font-size="9.5" text-anchor="middle" font-family="sans-serif">Single API surface · vendor-neutral · auto-instrumentation for JVM, HTTP, DB, messaging</text>
+    </svg>
+  </div>
+
+  <div class="callout-insight">
+    <strong>Interview Insight:</strong> When asked "how do you debug a latency spike?", walk through the pillar
+    sequence: <em>Metrics</em> tell you <em>something</em> is wrong (p99 latency up), <em>Traces</em> show you
+    <em>where</em> (DB query span), <em>Logs</em> reveal <em>why</em> (lock wait, full GC). Articulating
+    this flow signals genuine production experience.
+  </div>
+
+  <!-- ── 12.2 METRICS ── -->
+  <h3>12.2 Metrics: Prometheus Data Model &amp; PromQL</h3>
+
+  <h4>12.2.1 Metric Types — Deep Internals</h4>
+  <p>
+    Prometheus stores metrics as time series identified by a metric name and a set of key-value
+    <strong>labels</strong>. Each time series is an append-only sequence of <code>(timestamp, float64)</code>
+    samples compressed with Gorilla-style XOR delta encoding.
+  </p>
+
+  <div class="comparison-table">
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Internal Representation</th>
+          <th>When to Use</th>
+          <th>PromQL Pattern</th>
+          <th>Pitfall</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Counter</strong></td>
+          <td>Single monotonically increasing float64; resets on restart</td>
+          <td>Request count, bytes sent, errors</td>
+          <td><code>rate(http_requests_total[5m])</code></td>
+          <td>Never use for values that can decrease</td>
+        </tr>
+        <tr>
+          <td><strong>Gauge</strong></td>
+          <td>Single float64, can go up or down</td>
+          <td>Memory usage, active connections, queue depth</td>
+          <td><code>go_memstats_heap_inuse_bytes</code></td>
+          <td>Scrape interval aliasing hides spikes</td>
+        </tr>
+        <tr>
+          <td><strong>Histogram</strong></td>
+          <td>Multiple counter time series per bucket boundary; _count and _sum</td>
+          <td>Request latency, payload sizes, query time</td>
+          <td><code>histogram_quantile(0.99, rate(http_duration_seconds_bucket[5m]))</code></td>
+          <td>Bucket boundaries must be chosen before deployment</td>
+        </tr>
+        <tr>
+          <td><strong>Summary</strong></td>
+          <td>Quantiles computed client-side; sliding time window</td>
+          <td>Pre-computed quantiles where merging is not needed</td>
+          <td><code>http_request_duration_seconds{quantile="0.99"}</code></td>
+          <td>Cannot aggregate across instances; prefer Histogram</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Prometheus Scrape Architecture SVG -->
+  <h4>12.2.2 Prometheus Scrape Architecture</h4>
+  <div class="diagram-container">
+    <svg viewBox="0 0 860 420" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:860px">
+      <defs>
+        <linearGradient id="promBg" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" style="stop-color:#1a1a2e"/>
+          <stop offset="100%" style="stop-color:#16213e"/>
+        </linearGradient>
+        <marker id="arrProm" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto">
+          <path d="M0,0 L0,6 L7,3 z" fill="#e57373"/>
+        </marker>
+        <marker id="arrPromB" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto">
+          <path d="M0,0 L0,6 L7,3 z" fill="#64b5f6"/>
+        </marker>
+        <marker id="arrPromG" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto">
+          <path d="M0,0 L0,6 L7,3 z" fill="#81c784"/>
+        </marker>
+      </defs>
+      <rect width="860" height="420" fill="url(#promBg)" rx="12"/>
+      <text x="430" y="32" fill="#e2e8f0" font-size="15" font-weight="bold" text-anchor="middle" font-family="monospace">Prometheus Scrape Architecture</text>
+
+      <!-- Service instances (targets) -->
+      <g>
+        <rect x="20" y="60" width="130" height="52" rx="8" fill="#0f3460" stroke="#64b5f6" stroke-width="1.5"/>
+        <text x="85" y="82" fill="#90caf9" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">Service Pod A</text>
+        <text x="85" y="97" fill="#b0bec5" font-size="9" text-anchor="middle" font-family="sans-serif">:8080/metrics (GET)</text>
+        <rect x="20" y="130" width="130" height="52" rx="8" fill="#0f3460" stroke="#64b5f6" stroke-width="1.5"/>
+        <text x="85" y="152" fill="#90caf9" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">Service Pod B</text>
+        <text x="85" y="167" fill="#b0bec5" font-size="9" text-anchor="middle" font-family="sans-serif">:8080/metrics (GET)</text>
+        <rect x="20" y="200" width="130" height="52" rx="8" fill="#0f3460" stroke="#64b5f6" stroke-width="1.5"/>
+        <text x="85" y="222" fill="#90caf9" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">DB Exporter</text>
+        <text x="85" y="237" fill="#b0bec5" font-size="9" text-anchor="middle" font-family="sans-serif">:9187/metrics (GET)</text>
+        <rect x="20" y="270" width="130" height="52" rx="8" fill="#0f3460" stroke="#64b5f6" stroke-width="1.5"/>
+        <text x="85" y="292" fill="#90caf9" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">JVM Exporter</text>
+        <text x="85" y="307" fill="#b0bec5" font-size="9" text-anchor="middle" font-family="sans-serif">:9090/metrics (GET)</text>
+      </g>
+
+      <!-- Service Discovery -->
+      <rect x="200" y="140" width="130" height="80" rx="8" fill="#1b5e20" stroke="#81c784" stroke-width="1.5"/>
+      <text x="265" y="167" fill="#a5d6a7" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">Service</text>
+      <text x="265" y="181" fill="#a5d6a7" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">Discovery</text>
+      <text x="265" y="197" fill="#b0bec5" font-size="9" text-anchor="middle" font-family="sans-serif">K8s / Consul</text>
+      <text x="265" y="210" fill="#b0bec5" font-size="9" text-anchor="middle" font-family="sans-serif">DNS / static</text>
+
+      <!-- Prometheus Server -->
+      <rect x="390" y="80" width="160" height="220" rx="10" fill="#0d47a1" stroke="#42a5f5" stroke-width="2"/>
+      <rect x="390" y="80" width="160" height="36" rx="10" fill="#1565c0"/>
+      <text x="470" y="104" fill="#90caf9" font-size="12" font-weight="bold" text-anchor="middle" font-family="monospace">Prometheus</text>
+      <text x="470" y="132" fill="#64b5f6" font-size="9" text-anchor="middle" font-family="monospace">Scrape Manager</text>
+      <line x1="400" y1="145" x2="540" y2="145" stroke="#1e3a5f" stroke-width="1"/>
+      <text x="470" y="163" fill="#64b5f6" font-size="9" text-anchor="middle" font-family="monospace">TSDB (local)</text>
+      <text x="470" y="177" fill="#b0bec5" font-size="8.5" text-anchor="middle" font-family="sans-serif">chunks on disk</text>
+      <line x1="400" y1="188" x2="540" y2="188" stroke="#1e3a5f" stroke-width="1"/>
+      <text x="470" y="205" fill="#64b5f6" font-size="9" text-anchor="middle" font-family="monospace">WAL (durability)</text>
+      <line x1="400" y1="216" x2="540" y2="216" stroke="#1e3a5f" stroke-width="1"/>
+      <text x="470" y="233" fill="#64b5f6" font-size="9" text-anchor="middle" font-family="monospace">PromQL Engine</text>
+      <line x1="400" y1="244" x2="540" y2="244" stroke="#1e3a5f" stroke-width="1"/>
+      <text x="470" y="261" fill="#64b5f6" font-size="9" text-anchor="middle" font-family="monospace">Alertmanager API</text>
+      <text x="470" y="295" fill="#b0bec5" font-size="8.5" text-anchor="middle" font-family="sans-serif">Pull model · 15s default</text>
+
+      <!-- Alertmanager -->
+      <rect x="620" y="80" width="140" height="90" rx="8" fill="#4a148c" stroke="#ce93d8" stroke-width="1.5"/>
+      <text x="690" y="108" fill="#e1bee7" font-size="11" font-weight="bold" text-anchor="middle" font-family="monospace">Alertmanager</text>
+      <text x="690" y="126" fill="#b0bec5" font-size="9" text-anchor="middle" font-family="sans-serif">Routing · Grouping</text>
+      <text x="690" y="141" fill="#b0bec5" font-size="9" text-anchor="middle" font-family="sans-serif">Silencing · Inhibition</text>
+      <text x="690" y="156" fill="#b0bec5" font-size="9" text-anchor="middle" font-family="sans-serif">PagerDuty / Slack</text>
+
+      <!-- Grafana -->
+      <rect x="620" y="210" width="140" height="80" rx="8" fill="#e65100" stroke="#ffb74d" stroke-width="1.5"/>
+      <text x="690" y="237" fill="#fff3e0" font-size="11" font-weight="bold" text-anchor="middle" font-family="monospace">Grafana</text>
+      <text x="690" y="253" fill="#ffcc80" font-size="9" text-anchor="middle" font-family="sans-serif">Dashboards (PromQL)</text>
+      <text x="690" y="267" fill="#ffcc80" font-size="9" text-anchor="middle" font-family="sans-serif">Alerting · Annotations</text>
+      <text x="690" y="281" fill="#ffcc80" font-size="9" text-anchor="middle" font-family="sans-serif">LGTM Stack</text>
+
+      <!-- Remote Write (long term) -->
+      <rect x="390" y="340" width="160" height="54" rx="8" fill="#263238" stroke="#546e7a" stroke-width="1.5"/>
+      <text x="470" y="363" fill="#b0bec5" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">Remote Write</text>
+      <text x="470" y="381" fill="#78909c" font-size="9" text-anchor="middle" font-family="sans-serif">Thanos / Cortex / Mimir</text>
+
+      <!-- Arrows: targets → prometheus (scrape) -->
+      <line x1="150" y1="86" x2="390" y2="170" stroke="#e57373" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arrProm)"/>
+      <line x1="150" y1="156" x2="390" y2="180" stroke="#e57373" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arrProm)"/>
+      <line x1="150" y1="226" x2="390" y2="195" stroke="#e57373" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arrProm)"/>
+      <line x1="150" y1="296" x2="390" y2="210" stroke="#e57373" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arrProm)"/>
+      <text x="280" y="158" fill="#e57373" font-size="9" font-family="monospace">HTTP GET /metrics</text>
+
+      <!-- SD → Prometheus -->
+      <line x1="330" y1="180" x2="390" y2="180" stroke="#81c784" stroke-width="1.5" marker-end="url(#arrPromG)"/>
+      <text x="355" y="172" fill="#81c784" font-size="8.5" font-family="monospace">targets</text>
+
+      <!-- Prometheus → Alertmanager -->
+      <line x1="550" y1="130" x2="620" y2="120" stroke="#ce93d8" stroke-width="1.5" marker-end="url(#arrPromB)"/>
+
+      <!-- Prometheus → Grafana -->
+      <line x1="550" y1="200" x2="620" y2="240" stroke="#ffb74d" stroke-width="1.5" marker-end="url(#arrPromB)"/>
+
+      <!-- Prometheus → Remote Write -->
+      <line x1="470" y1="300" x2="470" y2="340" stroke="#546e7a" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrProm)"/>
+
+      <text x="440" y="360" fill="#e57373" font-size="8.5" text-anchor="middle" font-family="monospace">SCRAPE (pull)</text>
+    </svg>
+  </div>
+
+  <h4>12.2.3 PromQL Fundamentals</h4>
+  <div class="code-block">
+    <div class="code-label">PromQL — Essential Patterns</div>
+    <pre>
+# Instantaneous request rate (per-second avg over 5 min window)
+rate(http_requests_total{job="payment-service", status="500"}[5m])
+
+# Error ratio for SLO burn rate
+sum(rate(http_requests_total{code=~"5.."}[5m]))
+/
+sum(rate(http_requests_total[5m]))
+
+# p99 latency using histogram (server-side quantile)
+histogram_quantile(
+  0.99,
+  sum by(le, service) (
+    rate(http_request_duration_seconds_bucket[5m])
+  )
+)
+
+# CPU throttling rate per container
+rate(container_cpu_cfs_throttled_seconds_total[5m])
+/ rate(container_cpu_cfs_periods_total[5m])
+
+# Record rule — pre-compute expensive queries
+# In recording_rules.yml:
+- record: job:http_requests:rate5m
+  expr: sum by(job) (rate(http_requests_total[5m]))
+
+# Alert rule — multi-window burn rate (Google SRE Book method)
+- alert: HighErrorBudgetBurn
+  expr: |
+    (
+      job:slo_errors:rate1h{job="payment"} > (14.4 * 0.001)
+      and
+      job:slo_errors:rate5m{job="payment"} > (14.4 * 0.001)
+    )
+  for: 2m
+  labels:
+    severity: critical
+    page: "true"
+  annotations:
+    summary: "High error budget burn rate on payment service"</pre>
+  </div>
+
+  <div class="callout-warning">
+    <strong>Histogram vs Summary — The Critical Distinction:</strong>
+    Histograms compute quantiles <em>server-side at query time</em> using PromQL — you can aggregate
+    across replicas with <code>sum(rate(…_bucket[5m]))</code>. Summaries compute quantiles
+    <em>client-side</em> at the instrumentation layer — they <strong>cannot be meaningfully aggregated</strong>
+    across instances. In microservices with horizontal scaling, always prefer Histograms and set bucket
+    boundaries to match your SLO thresholds (e.g., 0.1, 0.25, 0.5, 1.0, 2.5s for latency).
+  </div>
+
+  <!-- ── 12.3 STRUCTURED LOGGING ── -->
+  <h3>12.3 Structured Logging &amp; the ELK Stack</h3>
+
+  <h4>12.3.1 Structured JSON Logging — Spring Boot / Java</h4>
+  <div class="code-block">
+    <div class="code-label">Java — Structured Logging with Logback + MDC + Correlation IDs</div>
+    <pre>
+// logback-spring.xml — JSON encoder via logstash-logback-encoder
+&lt;configuration>
+  &lt;appender name="JSON_STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    &lt;encoder class="net.logstash.logback.encoder.LogstashEncoder">
+      &lt;includeMdcKeyName>traceId&lt;/includeMdcKeyName>
+      &lt;includeMdcKeyName>spanId&lt;/includeMdcKeyName>
+      &lt;includeMdcKeyName>userId&lt;/includeMdcKeyName>
+      &lt;includeMdcKeyName>requestId&lt;/includeMdcKeyName>
+      &lt;throwableConverter class="net.logstash.logback.stacktrace.ShortenedThrowableConverter">
+        &lt;maxDepthPerCause>10&lt;/maxDepthPerCause>
+        &lt;rootCauseFirst>true&lt;/rootCauseFirst>
+      &lt;/throwableConverter>
+    &lt;/encoder>
+  &lt;/appender>
+&lt;/configuration>
+
+// CorrelationFilter.java — propagate W3C traceparent + custom headers
+@Component
+@Order(Ordered.HIGHEST_PRECEDENCE)
+public class CorrelationFilter implements Filter {
+    @Override
+    public void doFilter(ServletRequest req, ServletResponse res, FilterChain chain)
+            throws IOException, ServletException {
+        HttpServletRequest httpReq = (HttpServletRequest) req;
+
+        // Extract or generate correlation IDs
+        String traceId = Optional.ofNullable(httpReq.getHeader("X-B3-TraceId"))
+                .orElse(UUID.randomUUID().toString().replace("-", ""));
+        String requestId = Optional.ofNullable(httpReq.getHeader("X-Request-ID"))
+                .orElse(UUID.randomUUID().toString());
+
+        // Set MDC for all log statements in this request scope
+        MDC.put("traceId", traceId);
+        MDC.put("spanId", UUID.randomUUID().toString().substring(0, 16));
+        MDC.put("requestId", requestId);
+        MDC.put("httpMethod", httpReq.getMethod());
+        MDC.put("httpPath", httpReq.getRequestURI());
+
+        try {
+            chain.doFilter(req, res);
+        } finally {
+            MDC.clear(); // CRITICAL: prevent thread pool contamination
+        }
+    }
+}
+
+// Output JSON (one line per event):
+// {
+//   "timestamp": "2024-01-15T10:23:45.123Z",
+//   "level": "ERROR",
+//   "logger": "com.acme.PaymentService",
+//   "message": "Payment processing failed",
+//   "traceId": "4bf92f3577b34da6",
+//   "spanId": "00f067aa0ba902b7",
+//   "requestId": "req-uuid-1234",
+//   "httpMethod": "POST",
+//   "httpPath": "/api/v1/payments",
+//   "exception": "InsufficientFundsException: balance=0.00, required=99.99",
+//   "service": "payment-service",
+//   "environment": "production",
+//   "version": "2.4.1"
+// }</pre>
+  </div>
+
+  <h4>12.3.2 Log Level Strategy</h4>
+  <div class="comparison-table">
+    <table>
+      <thead>
+        <tr>
+          <th>Level</th>
+          <th>Purpose</th>
+          <th>Production Volume</th>
+          <th>Example</th>
+          <th>Alerting?</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>ERROR</strong></td>
+          <td>Unexpected failure requiring immediate attention; request could not be fulfilled</td>
+          <td>&lt; 0.1% of traffic</td>
+          <td>DB connection refused, NullPointerException in payment flow</td>
+          <td>✅ Always</td>
+        </tr>
+        <tr>
+          <td><strong>WARN</strong></td>
+          <td>Degraded state; system compensated but something needs review</td>
+          <td>&lt; 1% of traffic</td>
+          <td>Retry succeeded on 3rd attempt, circuit breaker half-open</td>
+          <td>🔶 Trend alerts</td>
+        </tr>
+        <tr>
+          <td><strong>INFO</strong></td>
+          <td>Significant business events; state transitions</td>
+          <td>~1 per request</td>
+          <td>Order created, payment processed, user authenticated</td>
+          <td>❌ No</td>
+        </tr>
+        <tr>
+          <td><strong>DEBUG</strong></td>
+          <td>Diagnostic data for developers; disabled in production</td>
+          <td>Disabled (dynamic enable)</td>
+          <td>SQL query params, cache key lookup, serialised payload</td>
+          <td>❌ No</td>
+        </tr>
+        <tr>
+          <td><strong>TRACE</strong></td>
+          <td>Fine-grained execution flow; heavy performance cost</td>
+          <td>Disabled (sampling only)</td>
+          <td>Method entry/exit, loop iterations, byte-level parsing</td>
+          <td>❌ No</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h4>12.3.3 ELK Stack Flow</h4>
+  <div class="code-block">
+    <div class="code-label">Filebeat → Logstash → Elasticsearch → Kibana Pipeline</div>
+    <pre>
+# filebeat.yml — ship container logs
+filebeat.inputs:
+  - type: container
+    paths: ['/var/log/containers/*payment*.log']
+    processors:
+      - decode_json_fields:
+          fields: ["message"]
+          target: ""
+          overwrite_keys: true
+
+output.logstash:
+  hosts: ["logstash:5044"]
+
+---
+# logstash pipeline — enrich, filter, route
+input { beats { port => 5044 } }
+
+filter {
+  # Parse level for routing
+  if [level] == "ERROR" {
+    mutate { add_tag => ["alert-candidate"] }
+  }
+  # Geo-enrich IP
+  geoip { source => "client_ip" }
+  # Drop health check noise
+  if [httpPath] =~ "/health" and [level] == "INFO" {
+    drop { }
+  }
+}
+
+output {
+  if "alert-candidate" in [tags] {
+    elasticsearch {
+      hosts => ["https://es:9200"]
+      index => "errors-%{+YYYY.MM.dd}"
+      ilm_enabled => true
+      ilm_rollover_alias => "errors"
+      ilm_policy => "hot-warm-cold-delete"
+    }
+  }
+  elasticsearch {
+    hosts => ["https://es:9200"]
+    index => "logs-%{[fields][service]}-%{+YYYY.MM.dd}"
+  }
+}</pre>
+  </div>
+
+  <div class="callout-production">
+    <strong>Production — Avoiding Log Sprawl:</strong>
+    (1) Set <strong>index lifecycle management</strong> (ILM): hot → warm → cold → delete (e.g., 7d hot, 14d warm, 30d cold, delete after 90d).
+    (2) Sample DEBUG/TRACE dynamically via log4j2 JMX or Spring Boot Actuator <code>/loggers</code> endpoint—no restart needed.
+    (3) Avoid logging PII—hash customer IDs, truncate card numbers.
+    (4) Use <code>rate()</code> to alert on error log volume in Prometheus (Loki) rather than sampling every log line into Elasticsearch.
+  </div>
+
+  <!-- ── 12.4 DISTRIBUTED TRACING ── -->
+  <h3>12.4 Distributed Tracing: OpenTelemetry &amp; Jaeger</h3>
+
+  <h4>12.4.1 OpenTelemetry SDK — Java Auto-Instrumentation</h4>
+  <div class="code-block">
+    <div class="code-label">Java — OpenTelemetry Manual Spans + Context Propagation</div>
+    <pre>
+// Add to JVM: -javaagent:opentelemetry-javaagent.jar
+// Or manual SDK setup:
+
+@Configuration
+public class OtelConfig {
+    @Bean
+    public OpenTelemetry openTelemetry() {
+        Resource resource = Resource.getDefault()
+            .merge(Resource.create(Attributes.of(
+                ResourceAttributes.SERVICE_NAME, "payment-service",
+                ResourceAttributes.SERVICE_VERSION, "2.4.1",
+                ResourceAttributes.DEPLOYMENT_ENVIRONMENT, "production"
+            )));
+
+        OtlpGrpcSpanExporter exporter = OtlpGrpcSpanExporter.builder()
+            .setEndpoint("http://otel-collector:4317")
+            .build();
+
+        // Tail-based sampling: send all spans to collector; collector decides
+        SdkTracerProvider tracerProvider = SdkTracerProvider.builder()
+            .addSpanProcessor(BatchSpanProcessor.builder(exporter)
+                .setMaxQueueSize(2048)
+                .setExportTimeout(Duration.ofSeconds(30))
+                .build())
+            .setResource(resource)
+            .build();
+
+        return OpenTelemetrySdk.builder()
+            .setTracerProvider(tracerProvider)
+            .setPropagators(ContextPropagators.create(
+                TextMapPropagator.composite(
+                    W3CTraceContextPropagator.getInstance(),  // traceparent header
+                    W3CBaggagePropagator.getInstance()        // baggage header
+                )
+            ))
+            .build();
+    }
+}
+
+// PaymentService.java — creating child spans
+@Service
+public class PaymentService {
+    private final Tracer tracer;
+
+    public PaymentResult processPayment(PaymentRequest request) {
+        Span span = tracer.spanBuilder("processPayment")
+            .setSpanKind(SpanKind.INTERNAL)
+            .setAttribute("payment.amount", request.getAmount().toString())
+            .setAttribute("payment.currency", request.getCurrency())
+            .setAttribute("user.id", request.getUserId())
+            .startSpan();
+
+        try (Scope scope = span.makeCurrent()) {
+            // Validate → child span automatically inherits context
+            validatePayment(request);   // creates child span via auto-instr
+            ChargeResult charge = chargeGateway(request);  // async: context propagated via headers
+            span.addEvent("payment.charged", Attributes.of(
+                AttributeKey.stringKey("gateway.txn_id"), charge.getTxnId()
+            ));
+            return PaymentResult.success(charge);
+        } catch (PaymentException e) {
+            span.setStatus(StatusCode.ERROR, e.getMessage());
+            span.recordException(e);
+            throw e;
+        } finally {
+            span.end();
+        }
+    }
+}</pre>
+  </div>
+
+  <h4>12.4.2 Sampling Strategies</h4>
+  <div class="comparison-table">
+    <table>
+      <thead>
+        <tr>
+          <th>Strategy</th>
+          <th>How It Works</th>
+          <th>Pros</th>
+          <th>Cons</th>
+          <th>Best For</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Head-based (Probabilistic)</strong></td>
+          <td>Decision at trace root; e.g., 1% of requests traced</td>
+          <td>Simple, low overhead, no buffering</td>
+          <td>Misses rare/slow requests; errors may not be sampled</td>
+          <td>High-volume happy paths</td>
+        </tr>
+        <tr>
+          <td><strong>Tail-based</strong></td>
+          <td>Decision after trace completes; buffers all spans then applies rules</td>
+          <td>Always captures errors &amp; high-latency requests</td>
+          <td>High memory at collector; complex to configure</td>
+          <td>Production SLO debugging</td>
+        </tr>
+        <tr>
+          <td><strong>Adaptive / Dynamic</strong></td>
+          <td>Adjusts rate based on traffic volume; e.g., Jaeger's adaptive sampler</td>
+          <td>Consistent span budget; cost predictable</td>
+          <td>Config complexity; cold-start behaviour</td>
+          <td>Variable traffic loads</td>
+        </tr>
+        <tr>
+          <td><strong>Always-on (Debug)</strong></td>
+          <td>100% of requests traced</td>
+          <td>Complete visibility</td>
+          <td>Prohibitive cost at >100 RPS</td>
+          <td>Dev/staging only</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ── 12.5 SLI/SLO/SLA ── -->
+  <h3>12.5 SLI / SLO / SLA &amp; Error Budgets</h3>
+
+  <h4>12.5.1 Definitions &amp; Hierarchy</h4>
+  <div class="two-col">
+    <div>
+      <h4>SLI — Service Level Indicator</h4>
+      <p>A <em>carefully defined quantitative measure</em> of some aspect of the level of service being provided.
+         Must be directly observable from user perspective.</p>
+      <div class="code-block">
+        <div class="code-label">SLI Examples</div>
+        <pre>
+# Request success rate (availability SLI)
+SLI = count(successful_requests) /
+      count(total_requests)
+
+# Latency SLI — fraction under threshold
+SLI = count(requests_under_300ms) /
+      count(total_requests)
+
+# Freshness SLI (data pipelines)
+SLI = count(data_age_under_5min) /
+      count(data_reads)</pre>
+      </div>
+    </div>
+    <div>
+      <h4>SLO — Service Level Objective</h4>
+      <p>A <em>target value</em> or range of values for the SLI measured over a rolling time window.
+         This is the internal engineering contract.</p>
+      <div class="code-block">
+        <div class="code-label">SLO Configuration</div>
+        <pre>
+# payment-service SLOs
+availability:
+  target: 99.9%         # 43.2 min/month budget
+  window: 30d rolling
+  sli: success_rate
+
+latency:
+  target: 95% under 200ms
+  target: 99% under 1s
+  window: 30d rolling
+
+# Error budget = 1 - SLO = 0.1%
+# At 1000 RPS = ~2.6B req/month
+# Budget = 0.1% * 2.6B = 2.6M errors</pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Error Budget Burn Rate SVG -->
+  <h4>12.5.2 Error Budget Burn Rate Visualisation</h4>
+  <div class="diagram-container">
+    <svg viewBox="0 0 860 360" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:860px">
+      <defs>
+        <linearGradient id="burnBg" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" style="stop-color:#1a1a2e"/>
+          <stop offset="100%" style="stop-color:#16213e"/>
+        </linearGradient>
+        <linearGradient id="budgetGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" style="stop-color:#2e7d32;stop-opacity:0.8"/>
+          <stop offset="100%" style="stop-color:#1b5e20;stop-opacity:0.9"/>
+        </linearGradient>
+        <linearGradient id="burnedGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" style="stop-color:#e53935;stop-opacity:0.9"/>
+          <stop offset="100%" style="stop-color:#b71c1c;stop-opacity:0.9"/>
+        </linearGradient>
+      </defs>
+      <rect width="860" height="360" fill="url(#burnBg)" rx="12"/>
+      <text x="430" y="32" fill="#e2e8f0" font-size="15" font-weight="bold" text-anchor="middle" font-family="monospace">Error Budget Burn Rate — 30-Day Rolling Window</text>
+
+      <!-- Chart area -->
+      <rect x="60" y="55" width="740" height="220" rx="4" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+
+      <!-- Y-axis labels -->
+      <text x="50" y="75" fill="#8b949e" font-size="9" text-anchor="end" font-family="monospace">100%</text>
+      <text x="50" y="130" fill="#8b949e" font-size="9" text-anchor="end" font-family="monospace">75%</text>
+      <text x="50" y="186" fill="#8b949e" font-size="9" text-anchor="end" font-family="monospace">50%</text>
+      <text x="50" y="241" fill="#8b949e" font-size="9" text-anchor="end" font-family="monospace">25%</text>
+      <text x="50" y="275" fill="#8b949e" font-size="9" text-anchor="end" font-family="monospace">0%</text>
+
+      <!-- Grid lines -->
+      <line x1="60" y1="70" x2="800" y2="70" stroke="#21262d" stroke-width="1"/>
+      <line x1="60" y1="126" x2="800" y2="126" stroke="#21262d" stroke-width="1"/>
+      <line x1="60" y1="181" x2="800" y2="181" stroke="#21262d" stroke-width="1"/>
+      <line x1="60" y1="237" x2="800" y2="237" stroke="#21262d" stroke-width="1"/>
+      <line x1="60" y1="275" x2="800" y2="275" stroke="#30363d" stroke-width="1.5"/>
+
+      <!-- Budget remaining area (green) — starts 100% burns to ~30% -->
+      <polygon points="60,70 250,70 320,95 430,126 500,160 560,200 640,237 740,250 800,255 800,275 60,275"
+               fill="url(#budgetGrad)" opacity="0.5"/>
+      <!-- Budget remaining line -->
+      <polyline points="60,70 250,70 320,95 430,126 500,160 560,200 640,237 740,250 800,255"
+                fill="none" stroke="#4caf50" stroke-width="2.5"/>
+
+      <!-- Burned budget area (red overlay for incident period) -->
+      <polygon points="430,126 500,70 560,55 620,80 640,120 640,237 500,160"
+               fill="url(#burnedGrad)" opacity="0.4"/>
+
+      <!-- Incident spike arrow -->
+      <line x1="500" y1="70" x2="500" y2="100" stroke="#e53935" stroke-width="1.5" stroke-dasharray="3,2"/>
+      <text x="505" y="68" fill="#e57373" font-size="9" font-family="monospace">Incident</text>
+      <text x="505" y="79" fill="#e57373" font-size="9" font-family="monospace">outage</text>
+
+      <!-- X-axis labels -->
+      <text x="60" y="292" fill="#8b949e" font-size="9" text-anchor="middle" font-family="monospace">Day 1</text>
+      <text x="135" y="292" fill="#8b949e" font-size="9" text-anchor="middle" font-family="monospace">Day 5</text>
+      <text x="250" y="292" fill="#8b949e" font-size="9" text-anchor="middle" font-family="monospace">Day 10</text>
+      <text x="430" y="292" fill="#8b949e" font-size="9" text-anchor="middle" font-family="monospace">Day 17</text>
+      <text x="620" y="292" fill="#8b949e" font-size="9" text-anchor="middle" font-family="monospace">Day 24</text>
+      <text x="800" y="292" fill="#8b949e" font-size="9" text-anchor="middle" font-family="monospace">Day 30</text>
+
+      <!-- Threshold line — alert at 50% budget consumed -->
+      <line x1="60" y1="181" x2="800" y2="181" stroke="#ff9800" stroke-width="1.5" stroke-dasharray="6,3"/>
+      <text x="810" y="184" fill="#ff9800" font-size="9" font-family="monospace">50% warn</text>
+
+      <!-- Exhausted threshold -->
+      <line x1="60" y1="275" x2="800" y2="275" stroke="#e53935" stroke-width="1" stroke-dasharray="4,3"/>
+
+      <!-- Legend -->
+      <rect x="100" y="315" width="14" height="10" fill="#4caf50" rx="2"/>
+      <text x="120" y="325" fill="#b0bec5" font-size="10" font-family="sans-serif">Remaining budget (healthy burn)</text>
+      <rect x="340" y="315" width="14" height="10" fill="#e53935" rx="2" opacity="0.8"/>
+      <text x="360" y="325" fill="#b0bec5" font-size="10" font-family="sans-serif">Fast burn (incident period)</text>
+      <rect x="580" y="315" width="14" height="10" fill="none" stroke="#ff9800" stroke-width="1.5" rx="2"/>
+      <text x="600" y="325" fill="#b0bec5" font-size="10" font-family="sans-serif">Alert threshold (14.4× burn rate)</text>
+    </svg>
+  </div>
+
+  <div class="code-block">
+    <div class="code-label">Multi-Window Burn Rate Alert — Google SRE Book Method</div>
+    <pre>
+# Burn rate = how fast you're consuming the error budget
+# Burn rate of 1 = exactly consuming budget at SLO rate
+# Burn rate of 14.4 = exhausting budget in 2 hours (vs 30 days)
+
+# Prometheus alert: 5% budget in 1h + 5% in 5min (both windows must fire)
+groups:
+  - name: payment-slo
+    rules:
+      - alert: PaymentHighBurnRate
+        expr: |
+          (
+            job:payment_errors:rate1h > (14.4 * 0.001)
+            and
+            job:payment_errors:rate5m > (14.4 * 0.001)
+          )
+        for: 2m
+        labels:
+          severity: page   # Wake someone up
+          team: payments
+        annotations:
+          runbook: https://wiki/runbooks/payment-slo
+          summary: "Burning 14.4× budget — exhausted in 2h"
+
+      - alert: PaymentMediumBurnRate
+        expr: |
+          (
+            job:payment_errors:rate6h > (6 * 0.001)
+            and
+            job:payment_errors:rate30m > (6 * 0.001)
+          )
+        for: 15m
+        labels:
+          severity: ticket  # Create ticket, don't page
+        annotations:
+          summary: "Budget burns in ~5 days at current rate"</pre>
+  </div>
+
+  <!-- ── 12.6 RED/USE METHODS ── -->
+  <h3>12.6 Grafana Dashboards: RED and USE Methods</h3>
+  <div class="two-col">
+    <div>
+      <h4>RED Method (Request-Driven Services)</h4>
+      <p>Developed by Tom Wilkie; focuses on the user-facing service level:</p>
+      <ul>
+        <li><strong>Rate</strong> — requests per second: <code>rate(http_requests_total[5m])</code></li>
+        <li><strong>Errors</strong> — failed requests: <code>rate(http_requests_total{code=~"5.."}[5m])</code></li>
+        <li><strong>Duration</strong> — p50/p95/p99: <code>histogram_quantile(0.99, rate(…_bucket[5m]))</code></li>
+      </ul>
+      <div class="callout-tip">
+        Build one RED dashboard per service. Pin it to the team's default view. During incidents, RED tells you <em>immediately</em> whether users are impacted.
+      </div>
+    </div>
+    <div>
+      <h4>USE Method (Resource-Oriented)</h4>
+      <p>Developed by Brendan Gregg; focuses on infrastructure resources:</p>
+      <ul>
+        <li><strong>Utilization</strong> — % time resource is busy (CPU, disk, NIC)</li>
+        <li><strong>Saturation</strong> — queue depth, wait time (run queue length)</li>
+        <li><strong>Errors</strong> — error rate from hardware/OS (disk I/O errors)</li>
+      </ul>
+      <div class="callout-tip">
+        Apply USE to nodes, JVM thread pools, DB connection pools, and network interfaces. A resource saturating near 100% utilization is a capacity signal, not an incident signal.
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 12.7 INCIDENT INVESTIGATION ── -->
+  <h3>12.7 Incident Investigation: Runbooks &amp; Postmortems</h3>
+
+  <h4>12.7.1 Runbook Structure</h4>
+  <div class="code-block">
+    <div class="code-label">Runbook Template — payment-service-high-error-rate.md</div>
+    <pre>
+## Alert: PaymentHighBurnRate
+**Severity:** P1 (Page immediately)  
+**Owner:** Payments Team  
+**Last Reviewed:** 2024-01-15  
+
+### Triage (first 5 minutes)
+1. Open RED dashboard: https://grafana/d/payments
+2. Check error breakdown by `error_type` label
+3. Check Jaeger for failed trace samples: https://jaeger/?service=payment
+4. Check DB replication lag: https://grafana/d/db-health
+5. Check external dependency status pages (Stripe, Adyen)
+
+### Decision Tree
+IF errors are 5xx from payment gateway:
+  → Check gateway status page
+  → Enable fallback processor (kubectl set env ... GATEWAY=fallback)
+  
+IF errors are DB connection timeouts:
+  → Check connection pool metrics (HikariCP)
+  → Increase pool size if CPU permits (env: DB_POOL_MAX)
+  → Check DB primary health; trigger failover if needed
+
+IF errors are OOM / GC pauses:
+  → Scale horizontally: kubectl scale deploy payment --replicas=+2
+  → Trigger heap dump for analysis (jcmd &lt;pid> GC.heap_dump)
+
+### Escalation
+- >5 min unresolved → escalate to Payment Lead
+- >15 min → escalate to VP Engineering + Customer Success
+
+### Post-Incident
+- File incident report within 24h
+- Schedule postmortem within 48h (blameless)</pre>
+  </div>
+
+  <h4>12.7.2 Blameless Postmortem Structure</h4>
+  <div class="callout-insight">
+    <strong>Blameless Postmortem Principle:</strong> People make mistakes in systems that allow mistakes. The goal is
+    to identify systemic weaknesses, not to assign blame. At Amazon, Google, Netflix — the engineer who caused
+    the incident is often the one leading the postmortem, as they have the most context. Blame culture causes
+    hiding, which causes repeat incidents.
+  </div>
+  <div class="code-block">
+    <div class="code-label">Postmortem Template Structure</div>
+    <pre>
+## Incident: Payment Service Outage
+**Date:** 2024-01-15 14:23 UTC  
+**Duration:** 47 minutes  
+**Impact:** 23,000 failed payment attempts, $180K revenue impact  
+**Severity:** P1  
+
+### Timeline (UTC)
+14:23 — Alert fires: PaymentHighBurnRate (14.4×)
+14:25 — On-call engineer acknowledges; opens war room
+14:31 — Traced to DB connection pool exhaustion; 500 connections open
+14:35 — Root cause: deployment rolled out with DB_POOL_MAX=10 (was 200)
+14:38 — Fix deployed: reverted misconfigured configmap
+14:47 — Error rate drops below SLO threshold
+15:10 — All customers retried; full recovery confirmed
+
+### Root Cause Analysis (5 Whys)
+1. WHY did payments fail?      → DB connection pool exhausted
+2. WHY was pool exhausted?     → Pool max was set to 10 (expected 200)
+3. WHY was it misconfigured?   → ConfigMap variable not included in deploy diff review
+4. WHY not caught in staging?  → Staging uses in-memory DB; pool limits not tested
+5. WHY not caught by canary?   → Canary traffic was 1%; below threshold to trigger alert
+
+### Action Items
+| Priority | Action | Owner | Due |
+|----------|--------|-------|-----|
+| P0 | Add pool-size integration test to CI pipeline | Backend Lead | 2024-01-22 |
+| P0 | Add ConfigMap diff to deploy review checklist | DevOps | 2024-01-19 |
+| P1 | Lower burn rate alert threshold from 14.4× to 6× | SRE | 2024-01-18 |
+| P2 | Improve canary traffic from 1% to 5% before promote | DevOps | 2024-01-25 |</pre>
+  </div>
+
+  <!-- ── 12.8 INTERVIEW Q&A ── -->
+  <h3>12.8 Interview Q&amp;A — Observability &amp; SRE</h3>
+
+  <div class="qa-block">
+    <div class="qa-question">Q1: What is the difference between monitoring and observability?</div>
+    <div class="qa-answer">
+      <strong>Monitoring</strong> is checking known, predefined failure modes — you instrument and alert on things you
+      <em>expect</em> to break. <strong>Observability</strong> is the property of a system that allows you to understand
+      its internal state from external outputs alone — even for failures you did <em>not anticipate</em>.
+      Monitoring asks "is the system up?"; observability asks "why is the system behaving this way?"
+      In practice, you need both: monitoring for known-bad states (SLO breaches), observability for novel failures.
+      The key enablers are high-cardinality structured data, distributed tracing, and query-time exploration
+      (not just pre-built dashboards).
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q2: Why use Histograms instead of Summaries in Prometheus for latency?</div>
+    <div class="qa-answer">
+      Summaries compute quantiles <em>client-side</em> using a sliding time window — they cannot be
+      aggregated across multiple instances using PromQL. If you have 10 replicas each reporting p99=200ms,
+      you cannot derive the fleet-wide p99 from those values (you'd need the underlying distribution).
+      Histograms expose bucket counts that <em>can</em> be summed across replicas before computing quantiles
+      server-side with <code>histogram_quantile(0.99, sum by(le) (rate(…_bucket[5m])))</code>.
+      The trade-off: bucket boundaries must be pre-configured and cannot be changed without metric restart.
+      Design buckets around your SLO thresholds (e.g., 100ms, 250ms, 500ms, 1s for an API with 300ms SLO).
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q3: How would you design SLOs for a payment processing service?</div>
+    <div class="qa-answer">
+      Start by defining what matters to users:<br/><br/>
+      <strong>Availability SLI</strong>: <code>successful_payments / total_payment_attempts</code>. Target 99.95%
+      (22 min/month budget). Define "successful" carefully — a payment that returns an error immediately
+      is failure, but one retried and succeeded within 10s is success.<br/><br/>
+      <strong>Latency SLI</strong>: <code>fraction of payments completing in &lt;2s</code>. Target 99%.
+      P50 should be &lt;500ms.<br/><br/>
+      <strong>Error budget policy</strong>: If >50% of monthly budget consumed, freeze non-critical
+      feature deployments. If >75%, all-hands reliability sprint. Alert on multi-window burn rates
+      (5min + 1h fast burn; 30min + 6h slow burn) using Google's 4-alert model.
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q4: How does trace context propagation work across async boundaries (Kafka)?</div>
+    <div class="qa-answer">
+      The W3C <code>traceparent</code> header encodes <code>version-traceId-parentSpanId-flags</code>.
+      For synchronous HTTP, frameworks inject/extract this automatically. For Kafka (async), you must
+      manually propagate:<br/><br/>
+      <strong>Producer side</strong>: extract current context from thread, inject into Kafka record headers
+      using <code>W3CTraceContextPropagator.inject(context, headers, setter)</code>.<br/><br/>
+      <strong>Consumer side</strong>: extract headers, restore context, create child span with extracted
+      context as parent. This creates a causally-linked trace across the async boundary even if the consumer
+      runs minutes or hours later.<br/><br/>
+      OpenTelemetry's Kafka instrumentation does this automatically if you use the Java agent.
+      The key insight: trace context must be serialised into the message <em>at publish time</em>
+      and restored <em>at consume time</em> — thread-local MDC alone is insufficient.
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q5: What is alert fatigue and how do you fix it?</div>
+    <div class="qa-answer">
+      Alert fatigue occurs when on-call engineers receive so many alerts that they become desensitised,
+      leading to alert suppression or delayed response. Root causes: (1) alerting on symptoms that don't
+      affect users (e.g., CPU >80%), (2) missing deduplication/grouping, (3) too-low thresholds,
+      (4) alerts without runbooks, (5) firing on causes not symptoms.<br/><br/>
+      <strong>Fix</strong>: (1) Alert only on SLO burn rate — user impact is the criterion; (2) use
+      Alertmanager's <code>group_by</code> to aggregate storms into one notification; (3) add severity
+      tiers — "page" only for fast burn, "ticket" for slow burn; (4) every alert must have a
+      runbook URL; (5) run quarterly alert reviews — delete/silence alerts that never resulted in action
+      for 90 days.
+    </div>
+  </div>
+</section>
+<!-- end ch-observability -->
+
+
+<!-- ============================================================
+     CHAPTER 13: PRODUCTION ENGINEERING
+     ============================================================ -->
+<section id="ch-production">
+  <div class="chapter-header">
+    <div class="chapter-meta">Chapter 13 · Production Engineering</div>
+    <h2>Production Engineering: Reliability, Resilience &amp; Scale</h2>
+    <p>
+      Production Engineering bridges the gap between "it works on my machine" and "it works for 100 million
+      users at 3 AM on Black Friday." Senior engineers at FAANG are expected to design systems that are
+      operationally excellent by default—not as an afterthought. This chapter covers the full spectrum
+      from SLO mathematics to Kubernetes tuning, deployment strategies to chaos engineering.
+    </p>
+    <div class="topic-grid">
+      <div class="topic-card">Reliability &amp; SLO Math</div>
+      <div class="topic-card">Availability Tiers</div>
+      <div class="topic-card">Fault Tolerance Patterns</div>
+      <div class="topic-card">Disaster Recovery</div>
+      <div class="topic-card">Deployment Strategies</div>
+      <div class="topic-card">Kubernetes Production</div>
+      <div class="topic-card">Chaos Engineering</div>
+      <div class="topic-card">Capacity Planning</div>
+      <div class="topic-card">Graceful Shutdown</div>
+    </div>
+  </div>
+
+  <!-- ── 13.1 RELIABILITY ENGINEERING ── -->
+  <h3>13.1 Reliability Engineering: SLI/SLO/SLA &amp; Toil Reduction</h3>
+
+  <h4>13.1.1 Availability Mathematics</h4>
+  <div class="comparison-table">
+    <table>
+      <thead>
+        <tr>
+          <th>Availability</th>
+          <th>Downtime / Year</th>
+          <th>Downtime / Month</th>
+          <th>Downtime / Week</th>
+          <th>Typical Use Case</th>
+          <th>Error Budget / Month</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>99% ("two nines")</strong></td>
+          <td>87.6 hours</td>
+          <td>7.3 hours</td>
+          <td>1.68 hours</td>
+          <td>Internal tools, batch systems</td>
+          <td>432 min</td>
+        </tr>
+        <tr>
+          <td><strong>99.9% ("three nines")</strong></td>
+          <td>8.76 hours</td>
+          <td>43.8 minutes</td>
+          <td>10.1 minutes</td>
+          <td>Most B2B SaaS APIs</td>
+          <td>43.8 min</td>
+        </tr>
+        <tr>
+          <td><strong>99.95%</strong></td>
+          <td>4.38 hours</td>
+          <td>21.9 minutes</td>
+          <td>5.04 minutes</td>
+          <td>E-commerce, payment processing</td>
+          <td>21.9 min</td>
+        </tr>
+        <tr>
+          <td><strong>99.99% ("four nines")</strong></td>
+          <td>52.6 minutes</td>
+          <td>4.38 minutes</td>
+          <td>60.5 seconds</td>
+          <td>Financial systems, core APIs</td>
+          <td>4.38 min</td>
+        </tr>
+        <tr>
+          <td><strong>99.999% ("five nines")</strong></td>
+          <td>5.26 minutes</td>
+          <td>26.3 seconds</td>
+          <td>6.05 seconds</td>
+          <td>Telecom, life-critical systems</td>
+          <td>26.3 sec</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout-insight">
+    <strong>Series vs Parallel Availability:</strong>
+    System availability degrades when components are chained in series:
+    <code>A_system = A1 × A2 × … × An</code>. A microservice calling 5 downstream dependencies
+    each at 99.9% = 99.5% overall. Adding redundancy (parallel replicas) improves availability:
+    <code>A_parallel = 1 - (1-A)^n</code>. Two replicas at 99.9% → 1-(0.001)² = 99.9999%.
+    This is why load balancers with multiple backend instances are foundational, not optional.
+  </div>
+
+  <h4>13.1.2 Toil: Definition &amp; Reduction</h4>
+  <p>
+    Google SRE defines <strong>toil</strong> as work that is manual, repetitive, automatable, tactical,
+    devoid of enduring value, and scales linearly with service growth. The SRE contract: no more than
+    50% of time on toil; the rest on engineering that reduces future toil.
+  </p>
+  <div class="comparison-table">
+    <table>
+      <thead>
+        <tr>
+          <th>Toil Example</th>
+          <th>Automation Solution</th>
+          <th>Enduring Value Created</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Manually restarting pods after OOM</td>
+          <td>Liveness probe + automatic pod restart; VPA right-sizing; memory leak fix</td>
+          <td>Runbook eliminated, on-call burden gone</td>
+        </tr>
+        <tr>
+          <td>Manually purging old DB records</td>
+          <td>Scheduled Kubernetes CronJob with retention policy</td>
+          <td>Storage costs controlled, predictably</td>
+        </tr>
+        <tr>
+          <td>Manual DNS updates on failover</td>
+          <td>Route 53 health checks with automatic failover; ExternalDNS</td>
+          <td>RTO reduced from 30min to &lt;60s</td>
+        </tr>
+        <tr>
+          <td>Certificate renewal reminders</td>
+          <td>cert-manager with auto-renewal 30 days before expiry</td>
+          <td>Outage class eliminated</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ── 13.2 FAULT TOLERANCE ── -->
+  <h3>13.2 Fault Tolerance Patterns</h3>
+
+  <h4>13.2.1 Redundancy, Replication &amp; Failover</h4>
+  <div class="three-col">
+    <div>
+      <h4>Active-Active</h4>
+      <p>Multiple instances serve traffic simultaneously. Load is distributed across all. On failure, remaining
+         instances absorb traffic. Requires stateless design or distributed state synchronisation.
+         Best for: stateless microservices, read replicas, CDN nodes.</p>
+      <div class="callout-tip">Use consistent hashing or sticky sessions for session-bearing services.</div>
+    </div>
+    <div>
+      <h4>Active-Passive</h4>
+      <p>Primary serves traffic; standby is warm but idle. On primary failure, standby promoted.
+         Failover involves RTO = time to detect + promote + update routing.
+         Best for: primary DB, Zookeeper leader, singleton schedulers.</p>
+      <div class="callout-warning">Passive standby wastes ~50% of compute; hot standby minimises RTO at cost of resource.</div>
+    </div>
+    <div>
+      <h4>Graceful Degradation</h4>
+      <p>System continues serving a reduced feature set when dependencies fail. E.g., recommendation service
+         down → show generic trending items (not nothing). Circuit breaker + fallback pattern.</p>
+      <div class="callout-tip">Design degradation tiers explicitly: full → partial → minimal viable → maintenance page.</div>
+    </div>
+  </div>
+
+  <div class="code-block">
+    <div class="code-label">Java — Resilience4j Circuit Breaker + Fallback + Bulkhead</div>
+    <pre>
+@Configuration
+public class ResilienceConfig {
+    @Bean
+    public CircuitBreakerConfig paymentCircuitBreakerConfig() {
+        return CircuitBreakerConfig.custom()
+            .failureRateThreshold(50)              // Open when 50% of calls fail
+            .slowCallRateThreshold(80)             // Also open on 80% slow calls
+            .slowCallDurationThreshold(Duration.ofSeconds(2))
+            .waitDurationInOpenState(Duration.ofSeconds(30))
+            .slidingWindowType(COUNT_BASED)
+            .slidingWindowSize(20)                 // Evaluate last 20 calls
+            .minimumNumberOfCalls(10)              // Min calls before evaluation
+            .permittedNumberOfCallsInHalfOpenState(5)
+            .automaticTransitionFromOpenToHalfOpenEnabled(true)
+            .build();
+    }
+}
+
+@Service
+public class PaymentGatewayClient {
+    private final CircuitBreaker circuitBreaker;
+    private final Bulkhead bulkhead;  // Limit concurrent calls
+
+    @CircuitBreaker(name = "paymentGateway", fallbackMethod = "fallbackPayment")
+    @Bulkhead(name = "paymentGateway", type = Bulkhead.Type.SEMAPHORE)
+    @Retry(name = "paymentGateway")
+    @TimeLimiter(name = "paymentGateway")
+    public CompletableFuture&lt;PaymentResult> charge(PaymentRequest req) {
+        return CompletableFuture.supplyAsync(() -> gatewayClient.charge(req));
+    }
+
+    // Fallback: route to secondary gateway
+    private CompletableFuture&lt;PaymentResult> fallbackPayment(
+            PaymentRequest req, Throwable t) {
+        log.warn("Primary gateway failing ({}), routing to secondary", t.getMessage());
+        metrics.counter("gateway.fallback.invoked").increment();
+        return CompletableFuture.supplyAsync(() -> secondaryGateway.charge(req));
+    }
+}
+
+# application.yml — Resilience4j config
+resilience4j:
+  retry:
+    instances:
+      paymentGateway:
+        max-attempts: 3
+        wait-duration: 500ms
+        exponential-backoff-multiplier: 2
+        retry-exceptions:
+          - java.net.ConnectException
+          - java.net.SocketTimeoutException
+        ignore-exceptions:
+          - com.acme.InsufficientFundsException  # Don't retry business errors
+  bulkhead:
+    instances:
+      paymentGateway:
+        max-concurrent-calls: 25
+        max-wait-duration: 100ms</pre>
+  </div>
+
+  <!-- ── 13.3 DISASTER RECOVERY ── -->
+  <h3>13.3 Disaster Recovery: RPO, RTO &amp; Multi-Region</h3>
+
+  <h4>13.3.1 RPO and RTO Defined</h4>
+  <div class="two-col">
+    <div>
+      <div class="callout-insight">
+        <strong>RPO (Recovery Point Objective)</strong><br/>
+        Maximum acceptable amount of data loss measured in time.
+        "How old can our most recent backup be?"<br/>
+        RPO=0 → zero data loss → requires synchronous replication.<br/>
+        RPO=1h → can lose 1 hour of transactions → async replication with hourly snapshots acceptable.
+      </div>
+    </div>
+    <div>
+      <div class="callout-insight">
+        <strong>RTO (Recovery Time Objective)</strong><br/>
+        Maximum acceptable time to restore service after an outage.
+        "How long can we be down?"<br/>
+        RTO=0 → no downtime → requires hot standby with instant failover.<br/>
+        RTO=4h → warm standby with restore procedure acceptable.
+      </div>
+    </div>
+  </div>
+
+  <div class="comparison-table">
+    <table>
+      <thead>
+        <tr>
+          <th>DR Strategy</th>
+          <th>RPO</th>
+          <th>RTO</th>
+          <th>Cost</th>
+          <th>Complexity</th>
+          <th>Implementation</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Backup &amp; Restore</strong></td>
+          <td>Hours</td>
+          <td>Hours-Days</td>
+          <td>Very Low</td>
+          <td>Low</td>
+          <td>S3/GCS snapshots, pg_dump, RDS automated backups</td>
+        </tr>
+        <tr>
+          <td><strong>Pilot Light</strong></td>
+          <td>Hours</td>
+          <td>Hours</td>
+          <td>Low</td>
+          <td>Medium</td>
+          <td>Core DB replicated to DR region; app infra off but templated</td>
+        </tr>
+        <tr>
+          <td><strong>Warm Standby</strong></td>
+          <td>Minutes</td>
+          <td>Minutes</td>
+          <td>Medium</td>
+          <td>Medium</td>
+          <td>Scaled-down replica of prod running in DR; can scale up quickly</td>
+        </tr>
+        <tr>
+          <td><strong>Active-Active Multi-Region</strong></td>
+          <td>Seconds (sync) / Milliseconds (async)</td>
+          <td>&lt;60 seconds</td>
+          <td>High (2× infra)</td>
+          <td>Very High</td>
+          <td>Global load balancer, conflict-free replication, data locality routing</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="code-block">
+    <div class="code-label">Active-Active Multi-Region — Key Engineering Decisions</div>
+    <pre>
+# Routing: Route 53 Latency-Based + Health Checks
+resource "aws_route53_record" "api" {
+  zone_id = var.hosted_zone_id
+  name    = "api.acme.com"
+  type    = "A"
+  
+  set_identifier = "us-east-1"
+  latency_routing_policy { region = "us-east-1" }
+  
+  health_check_id = aws_route53_health_check.api_us_east.id
+  
+  alias {
+    name    = aws_lb.api_us_east.dns_name
+    zone_id = aws_lb.api_us_east.zone_id
+    evaluate_target_health = true
+  }
+}
+
+# Data layer: Write to local region; replicate async to others
+# Global tables (DynamoDB), Aurora Global, CockroachDB, Spanner
+# Conflict resolution: last-write-wins (LWW) or vector clocks
+
+# Key challenges in Active-Active:
+# 1. Split brain: both regions accept writes during partition
+#    → Solution: use region affinity (write to "home" region per user)
+# 2. Consistency: reads may see stale data from other region
+#    → Solution: read-your-writes via sticky routing or sync wait
+# 3. Clock skew: distributed timestamps unreliable
+#    → Solution: use TrueTime (Spanner) or Hybrid Logical Clocks (HLC)
+# 4. Deployment coordination: rolling deploys across regions
+#    → Solution: deploy region-by-region with validation gates</pre>
+  </div>
+
+  <!-- ── 13.4 DEPLOYMENT STRATEGIES ── -->
+  <h3>13.4 Deployment Strategies</h3>
+
+  <!-- Blue-Green SVG -->
+  <h4>13.4.1 Blue-Green Deployment</h4>
+  <div class="diagram-container">
+    <svg viewBox="0 0 860 380" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:860px">
+      <defs>
+        <linearGradient id="bgDeployBg" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" style="stop-color:#1a1a2e"/>
+          <stop offset="100%" style="stop-color:#16213e"/>
+        </linearGradient>
+        <marker id="arrDeploy" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto">
+          <path d="M0,0 L0,6 L7,3 z" fill="#64b5f6"/>
+        </marker>
+        <marker id="arrDeployG" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto">
+          <path d="M0,0 L0,6 L7,3 z" fill="#81c784"/>
+        </marker>
+        <marker id="arrDeployR" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto">
+          <path d="M0,0 L0,6 L7,3 z" fill="#e57373"/>
+        </marker>
+      </defs>
+      <rect width="860" height="380" fill="url(#bgDeployBg)" rx="12"/>
+      <text x="430" y="30" fill="#e2e8f0" font-size="15" font-weight="bold" text-anchor="middle" font-family="monospace">Blue-Green Deployment Flow</text>
+
+      <!-- BEFORE STATE -->
+      <text x="215" y="60" fill="#90caf9" font-size="12" font-weight="bold" text-anchor="middle" font-family="monospace">BEFORE DEPLOYMENT</text>
+
+      <!-- Load Balancer -->
+      <rect x="160" y="72" width="110" height="44" rx="8" fill="#1565c0" stroke="#42a5f5" stroke-width="2"/>
+      <text x="215" y="90" fill="#90caf9" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">Load</text>
+      <text x="215" y="105" fill="#90caf9" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">Balancer</text>
+
+      <!-- Blue env (active) -->
+      <rect x="50" y="140" width="160" height="70" rx="8" fill="#0d47a1" stroke="#1976d2" stroke-width="2"/>
+      <text x="130" y="162" fill="#64b5f6" font-size="11" font-weight="bold" text-anchor="middle" font-family="monospace">🔵 BLUE (v1.0)</text>
+      <text x="130" y="178" fill="#b0bec5" font-size="9" text-anchor="middle" font-family="sans-serif">3 pods · ACTIVE</text>
+      <text x="130" y="193" fill="#81c784" font-size="9" text-anchor="middle" font-family="monospace">100% traffic</text>
+
+      <!-- Green env (idle) -->
+      <rect x="230" y="140" width="160" height="70" rx="8" fill="#1b3a1b" stroke="#388e3c" stroke-width="1.5" stroke-dasharray="5,3"/>
+      <text x="310" y="162" fill="#81c784" font-size="11" font-weight="bold" text-anchor="middle" font-family="monospace">🟢 GREEN (v2.0)</text>
+      <text x="310" y="178" fill="#b0bec5" font-size="9" text-anchor="middle" font-family="sans-serif">Being prepared</text>
+      <text x="310" y="193" fill="#78909c" font-size="9" text-anchor="middle" font-family="monospace">0% traffic (idle)</text>
+
+      <!-- LB → Blue arrow -->
+      <line x1="190" y1="116" x2="150" y2="140" stroke="#64b5f6" stroke-width="2.5" marker-end="url(#arrDeploy)"/>
+      <text x="153" y="133" fill="#64b5f6" font-size="9" font-family="monospace">100%</text>
+
+      <!-- LB → Green (dashed, no traffic) -->
+      <line x1="240" y1="116" x2="280" y2="140" stroke="#546e7a" stroke-width="1.5" stroke-dasharray="4,3"/>
+
+      <!-- DB shared -->
+      <rect x="145" y="240" width="130" height="44" rx="8" fill="#263238" stroke="#546e7a" stroke-width="1.5"/>
+      <text x="210" y="258" fill="#90a4ae" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">Shared DB</text>
+      <text x="210" y="273" fill="#78909c" font-size="9" text-anchor="middle" font-family="sans-serif">(schema-compatible)</text>
+      <line x1="130" y1="210" x2="190" y2="240" stroke="#546e7a" stroke-width="1" stroke-dasharray="3,2"/>
+      <line x1="310" y1="210" x2="230" y2="240" stroke="#546e7a" stroke-width="1" stroke-dasharray="3,2"/>
+
+      <!-- SWITCH STATE -->
+      <line x1="430" y1="60" x2="430" y2="320" stroke="#30363d" stroke-width="1.5" stroke-dasharray="4,4"/>
+      <text x="430" y="50" fill="#ff9800" font-size="11" font-weight="bold" text-anchor="middle" font-family="monospace">⚡ SWITCH</text>
+
+      <!-- AFTER STATE -->
+      <text x="645" y="60" fill="#90caf9" font-size="12" font-weight="bold" text-anchor="middle" font-family="monospace">AFTER DEPLOYMENT</text>
+
+      <!-- Load Balancer -->
+      <rect x="590" y="72" width="110" height="44" rx="8" fill="#1565c0" stroke="#42a5f5" stroke-width="2"/>
+      <text x="645" y="90" fill="#90caf9" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">Load</text>
+      <text x="645" y="105" fill="#90caf9" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">Balancer</text>
+
+      <!-- Blue env (standby) -->
+      <rect x="476" y="140" width="160" height="70" rx="8" fill="#1a2a3a" stroke="#1976d2" stroke-width="1.5" stroke-dasharray="5,3"/>
+      <text x="556" y="162" fill="#546e7a" font-size="11" font-weight="bold" text-anchor="middle" font-family="monospace">🔵 BLUE (v1.0)</text>
+      <text x="556" y="178" fill="#78909c" font-size="9" text-anchor="middle" font-family="sans-serif">Standby (rollback)</text>
+      <text x="556" y="193" fill="#78909c" font-size="9" text-anchor="middle" font-family="monospace">0% traffic</text>
+
+      <!-- Green env (active) -->
+      <rect x="660" y="140" width="160" height="70" rx="8" fill="#1b5e20" stroke="#4caf50" stroke-width="2"/>
+      <text x="740" y="162" fill="#81c784" font-size="11" font-weight="bold" text-anchor="middle" font-family="monospace">🟢 GREEN (v2.0)</text>
+      <text x="740" y="178" fill="#b0bec5" font-size="9" text-anchor="middle" font-family="sans-serif">3 pods · ACTIVE</text>
+      <text x="740" y="193" fill="#81c784" font-size="9" text-anchor="middle" font-family="monospace">100% traffic</text>
+
+      <!-- LB → Green -->
+      <line x1="668" y1="116" x2="710" y2="140" stroke="#81c784" stroke-width="2.5" marker-end="url(#arrDeployG)"/>
+      <text x="700" y="133" fill="#81c784" font-size="9" font-family="monospace">100%</text>
+
+      <!-- LB → Blue (no traffic) -->
+      <line x1="620" y1="116" x2="580" y2="140" stroke="#546e7a" stroke-width="1.5" stroke-dasharray="4,3"/>
+
+      <!-- Rollback arrow -->
+      <path d="M 556 210 Q 556 280 645 280 Q 734 280 734 210" fill="none" stroke="#e57373" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arrDeployR)"/>
+      <text x="645" y="298" fill="#e57373" font-size="9" text-anchor="middle" font-family="monospace">Instant rollback: re-route to Blue</text>
+
+      <!-- Step labels at bottom -->
+      <rect x="40" y="325" width="780" height="44" rx="6" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+      <text x="80" y="343" fill="#ff9800" font-size="10" font-weight="bold" font-family="monospace">Steps:</text>
+      <text x="130" y="343" fill="#b0bec5" font-size="9.5" font-family="sans-serif">1. Deploy v2.0 to Green (no traffic)</text>
+      <text x="130" y="358" fill="#b0bec5" font-size="9.5" font-family="sans-serif">2. Run smoke tests on Green</text>
+      <text x="360" y="343" fill="#b0bec5" font-size="9.5" font-family="sans-serif">3. Atomic switch: LB routes 100% → Green</text>
+      <text x="360" y="358" fill="#b0bec5" font-size="9.5" font-family="sans-serif">4. Keep Blue for instant rollback (TTL ~1h)</text>
+      <text x="620" y="343" fill="#b0bec5" font-size="9.5" font-family="sans-serif">⚠ Requires: identical DB schema</text>
+      <text x="620" y="358" fill="#b0bec5" font-size="9.5" font-family="sans-serif">⚠ Cost: 2× infrastructure during window</text>
+    </svg>
+  </div>
+
+  <!-- Canary SVG -->
+  <h4>13.4.2 Canary Deployment with Traffic Splitting</h4>
+  <div class="diagram-container">
+    <svg viewBox="0 0 860 340" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:860px">
+      <defs>
+        <linearGradient id="canaryBg" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" style="stop-color:#1a1a2e"/>
+          <stop offset="100%" style="stop-color:#16213e"/>
+        </linearGradient>
+        <marker id="arrCanary" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto">
+          <path d="M0,0 L0,6 L7,3 z" fill="#64b5f6"/>
+        </marker>
+        <marker id="arrCanaryY" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto">
+          <path d="M0,0 L0,6 L7,3 z" fill="#ffee58"/>
+        </marker>
+      </defs>
+      <rect width="860" height="340" fill="url(#canaryBg)" rx="12"/>
+      <text x="430" y="30" fill="#e2e8f0" font-size="15" font-weight="bold" text-anchor="middle" font-family="monospace">Canary Deployment — Progressive Traffic Shifting</text>
+
+      <!-- Ingress -->
+      <rect x="380" y="50" width="100" height="50" rx="8" fill="#1565c0" stroke="#42a5f5" stroke-width="2"/>
+      <text x="430" y="72" fill="#90caf9" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">Ingress /</text>
+      <text x="430" y="87" fill="#90caf9" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">API Gateway</text>
+
+      <!-- Stable (v1.0) -->
+      <rect x="100" y="150" width="260" height="90" rx="10" fill="#0d47a1" stroke="#1976d2" stroke-width="2"/>
+      <text x="230" y="174" fill="#64b5f6" font-size="12" font-weight="bold" text-anchor="middle" font-family="monospace">Stable — v1.0</text>
+      <text x="230" y="193" fill="#b0bec5" font-size="9.5" text-anchor="middle" font-family="sans-serif">10 pods · well-tested</text>
+      <!-- traffic bar -->
+      <rect x="120" y="204" width="220" height="14" rx="3" fill="#1e3a5f"/>
+      <rect x="120" y="204" width="187" height="14" rx="3" fill="#1976d2"/>
+      <text x="230" y="231" fill="#90caf9" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">85% of traffic</text>
+
+      <!-- Canary (v2.0) -->
+      <rect x="500" y="150" width="260" height="90" rx="10" fill="#1b3a00" stroke="#8bc34a" stroke-width="2"/>
+      <text x="630" y="174" fill="#aed581" font-size="12" font-weight="bold" text-anchor="middle" font-family="monospace">🐤 Canary — v2.0</text>
+      <text x="630" y="193" fill="#b0bec5" font-size="9.5" text-anchor="middle" font-family="sans-serif">2 pods · new version</text>
+      <!-- traffic bar -->
+      <rect x="520" y="204" width="220" height="14" rx="3" fill="#1a2a00"/>
+      <rect x="520" y="204" width="33" height="14" rx="3" fill="#7cb342"/>
+      <text x="630" y="231" fill="#aed581" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">15% of traffic</text>
+
+      <!-- Arrows: ingress → stable -->
+      <line x1="400" y1="100" x2="270" y2="150" stroke="#64b5f6" stroke-width="3" marker-end="url(#arrCanary)"/>
+      <text x="310" y="128" fill="#64b5f6" font-size="10" font-weight="bold" font-family="monospace">85%</text>
+
+      <!-- Arrows: ingress → canary -->
+      <line x1="460" y1="100" x2="590" y2="150" stroke="#ffee58" stroke-width="1.5" marker-end="url(#arrCanaryY)"/>
+      <text x="540" y="128" fill="#ffee58" font-size="10" font-weight="bold" font-family="monospace">15%</text>
+
+      <!-- SLO Monitor box -->
+      <rect x="360" y="265" width="140" height="55" rx="8" fill="#1a0533" stroke="#ce93d8" stroke-width="1.5"/>
+      <text x="430" y="286" fill="#e1bee7" font-size="10" font-weight="bold" text-anchor="middle" font-family="monospace">SLO Monitor</text>
+      <text x="430" y="301" fill="#b0bec5" font-size="8.5" text-anchor="middle" font-family="sans-serif">Compare error rates</text>
+      <text x="430" y="314" fill="#b0bec5" font-size="8.5" text-anchor="middle" font-family="sans-serif">latency, canary vs stable</text>
+      <line x1="230" y1="240" x2="390" y2="265" stroke="#ce93d8" stroke-width="1" stroke-dasharray="3,2"/>
+      <line x1="630" y1="240" x2="470" y2="265" stroke="#ce93d8" stroke-width="1" stroke-dasharray="3,2"/>
+
+      <!-- Progressive rollout labels -->
+      <text x="430" y="135" fill="#78909c" font-size="9" text-anchor="middle" font-family="monospace">Kubernetes: Argo Rollouts / Flagger / NGINX weighted split</text>
+
+      <!-- Rollout stages at right -->
+      <rect x="790" y="55" width="60" height="260" rx="6" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+      <text x="820" y="73" fill="#ff9800" font-size="8.5" font-weight="bold" text-anchor="middle" font-family="monospace">Rollout</text>
+      <text x="820" y="83" fill="#ff9800" font-size="8.5" font-weight="bold" text-anchor="middle" font-family="monospace">Stages</text>
+      <text x="820" y="108" fill="#aed581" font-size="8" text-anchor="middle" font-family="monospace">1% → </text>
+      <text x="820" y="118" fill="#aed581" font-size="8" text-anchor="middle" font-family="monospace">validate</text>
+      <text x="820" y="143" fill="#aed581" font-size="8" text-anchor="middle" font-family="monospace">5% → </text>
+      <text x="820" y="153" fill="#aed581" font-size="8" text-anchor="middle" font-family="monospace">validate</text>
+      <text x="820" y="178" fill="#aed581" font-size="8" text-anchor="middle" font-family="monospace">15% →</text>
+      <text x="820" y="188" fill="#aed581" font-size="8" text-anchor="middle" font-family="monospace">validate</text>
+      <text x="820" y="213" fill="#aed581" font-size="8" text-anchor="middle" font-family="monospace">50% →</text>
+      <text x="820" y="223" fill="#aed581" font-size="8" text-anchor="middle" font-family="monospace">validate</text>
+      <text x="820" y="248" fill="#81c784" font-size="8" text-anchor="middle" font-family="monospace">100%</text>
+      <text x="820" y="258" fill="#81c784" font-size="8" text-anchor="middle" font-family="monospace">promote</text>
+      <line x1="805" y1="265" x2="835" y2="265" stroke="#e57373" stroke-width="1"/>
+      <text x="820" y="280" fill="#e57373" font-size="8" text-anchor="middle" font-family="monospace">OR</text>
+      <text x="820" y="293" fill="#e57373" font-size="8" text-anchor="middle" font-family="monospace">rollback</text>
+      <text x="820" y="303" fill="#e57373" font-size="8" text-anchor="middle" font-family="monospace">on fail</text>
+    </svg>
+  </div>
+
+  <div class="code-block">
+    <div class="code-label">Argo Rollouts — Canary with Automated Analysis</div>
+    <pre>
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: payment-service
+spec:
+  replicas: 10
+  strategy:
+    canary:
+      canaryService: payment-service-canary
+      stableService: payment-service-stable
+      trafficRouting:
+        nginx:
+          stableIngress: payment-ingress
+      steps:
+        - setWeight: 1     # 1% of traffic
+        - pause: {duration: 5m}
+        - analysis:
+            templates:
+              - templateName: success-rate
+        - setWeight: 10
+        - pause: {duration: 10m}
+        - analysis:
+            templates:
+              - templateName: success-rate
+              - templateName: latency-p99
+        - setWeight: 50
+        - pause: {duration: 10m}
+        - setWeight: 100
+      autoPromotionEnabled: false  # Human gate at 50%
+
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: success-rate
+spec:
+  metrics:
+    - name: success-rate
+      interval: 1m
+      failureLimit: 3
+      successCondition: result[0] >= 0.99
+      provider:
+        prometheus:
+          address: http://prometheus:9090
+          query: |
+            sum(rate(http_requests_total{
+              job="payment-service-canary",
+              code!~"5.."
+            }[5m])) /
+            sum(rate(http_requests_total{
+              job="payment-service-canary"
+            }[5m]))</pre>
+  </div>
+
+  <h4>13.4.3 Deployment Strategy Comparison</h4>
+  <div class="comparison-table">
+    <table>
+      <thead>
+        <tr>
+          <th>Strategy</th>
+          <th>Rollout Time</th>
+          <th>Rollback Time</th>
+          <th>User Impact During Deploy</th>
+          <th>Infra Cost</th>
+          <th>Best For</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Recreate</strong></td>
+          <td>Fast</td>
+          <td>Redeploy</td>
+          <td>Full downtime</td>
+          <td>None extra</td>
+          <td>Dev/batch; stateful apps incompatible with rolling</td>
+        </tr>
+        <tr>
+          <td><strong>Rolling Update</strong></td>
+          <td>Moderate</td>
+          <td>Slow (redeploy)</td>
+          <td>Mixed versions momentarily</td>
+          <td>Surge pods (+25%)</td>
+          <td>Stateless services with backward-compatible APIs</td>
+        </tr>
+        <tr>
+          <td><strong>Blue-Green</strong></td>
+          <td>Fast switch</td>
+          <td>Instant (re-route)</td>
+          <td>Zero downtime</td>
+          <td>2× during window</td>
+          <td>High-stakes releases; requires DB schema compatibility</td>
+        </tr>
+        <tr>
+          <td><strong>Canary</strong></td>
+          <td>Slowest (progressive)</td>
+          <td>Fast (re-route &lt;5s)</td>
+          <td>Small % of users see new version</td>
+          <td>Minimal (few pods)</td>
+          <td>Risk-averse releases; data-driven promotion</td>
+        </tr>
+        <tr>
+          <td><strong>Shadow</strong></td>
+          <td>N/A (parallel)</td>
+          <td>Instant</td>
+          <td>Zero (shadow only)</td>
+          <td>2× compute</td>
+          <td>Testing new algorithms without user impact</td>
+        </tr>
+        <tr>
+          <td><strong>Feature Flags</strong></td>
+          <td>Instant toggle</td>
+          <td>Instant toggle</td>
+          <td>Configurable per user segment</td>
+          <td>None</td>
+          <td>Decoupling deploy from release; A/B testing</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ── 13.5 KUBERNETES PRODUCTION ── -->
+  <h3>13.5 Kubernetes Production Engineering</h3>
+
+  <h4>13.5.1 Resource Requests, Limits &amp; QoS Classes</h4>
+  <div class="code-block">
+    <div class="code-label">Kubernetes — Production Pod Spec with All Reliability Controls</div>
+    <pre>
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-service
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: payment-service
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0     # No downtime during rolling update
+      maxSurge: 1           # One extra pod during transition
+  template:
+    metadata:
+      labels:
+        app: payment-service
+        version: "2.4.1"
+    spec:
+      # Anti-affinity: spread pods across nodes
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app: payment-service
+      
+      # Graceful termination
+      terminationGracePeriodSeconds: 60
+      
+      containers:
+        - name: payment-service
+          image: acme/payment-service:2.4.1
+          
+          # RESOURCES — Guaranteed QoS when request == limit
+          resources:
+            requests:
+              cpu: "500m"       # 0.5 core guaranteed
+              memory: "512Mi"   # 512 MB guaranteed
+            limits:
+              cpu: "2000m"      # 2 core burst limit (throttled, not killed)
+              memory: "1Gi"     # 1 GB OOM kill threshold
+          
+          # PROBES
+          startupProbe:        # Disable liveness until started
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            failureThreshold: 30   # 30 × 2s = 60s startup window
+            periodSeconds: 2
+          
+          livenessProbe:       # Kill and restart if unhealthy
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            initialDelaySeconds: 0
+            periodSeconds: 10
+            failureThreshold: 3   # Dead after 30s of failures
+            successThreshold: 1
+          
+          readinessProbe:      # Remove from LB if not ready (do NOT restart)
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            periodSeconds: 5
+            failureThreshold: 3   # Out of LB after 15s
+            successThreshold: 2   # Must succeed twice to re-add
+          
+          # Graceful shutdown hook
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 5"]  # Allow LB to drain
+          
+          env:
+            - name: JAVA_OPTS
+              value: >-
+                -XX:+UseContainerSupport
+                -XX:MaxRAMPercentage=75.0
+                -XX:+ExitOnOutOfMemoryError
+                -Dfile.encoding=UTF-8
+          
+          # Security hardening
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+
+---
+# Horizontal Pod Autoscaler — scale on custom metrics
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: payment-service-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: payment-service
+  minReplicas: 3
+  maxReplicas: 50
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60   # Target 60% CPU utilisation
+    - type: Pods
+      pods:
+        metric:
+          name: http_requests_per_second
+        target:
+          type: AverageValue
+          averageValue: "500"      # 500 RPS per pod
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30   # React quickly to traffic spikes
+      policies:
+        - type: Pods
+          value: 4
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300  # Slow down scale-in to avoid flapping
+
+---
+# Pod Disruption Budget — protect availability during node maintenance
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: payment-service-pdb
+spec:
+  minAvailable: 2        # Always keep at least 2 pods running
+  selector:
+    matchLabels:
+      app: payment-service</pre>
+  </div>
+
+  <h4>13.5.2 Liveness vs Readiness vs Startup Probes</h4>
+  <div class="comparison-table">
+    <table>
+      <thead>
+        <tr>
+          <th>Probe</th>
+          <th>Action on Failure</th>
+          <th>Use When</th>
+          <th>Common Mistake</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Startup</strong></td>
+          <td>Kills pod (like liveness) after failureThreshold</td>
+          <td>Slow-starting apps (JVM warmup, schema migration)</td>
+          <td>Not using it → liveness kills slow-starting pods during warmup</td>
+        </tr>
+        <tr>
+          <td><strong>Liveness</strong></td>
+          <td>Restarts container (not pod): useful for stuck goroutines/threads</td>
+          <td>Detect deadlock, infinite loop, uncatchable panic</td>
+          <td>Checking downstream deps → cascade kills healthy pods when DB is down</td>
+        </tr>
+        <tr>
+          <td><strong>Readiness</strong></td>
+          <td>Removes pod from Service endpoints (no traffic), does NOT restart</td>
+          <td>DB warming up, cache loading, circuit breaker open</td>
+          <td>Checking same thing as liveness — defeats purpose; should reflect capacity to serve</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout-warning">
+    <strong>Critical Anti-Pattern — Cascading Failure via Liveness Probe:</strong>
+    If your liveness probe calls a downstream service (DB, Redis) and that service is unhealthy,
+    Kubernetes will restart your pods even though they are functioning correctly. This converts a
+    downstream outage into a full application restart storm. Liveness probes must check only the
+    <em>internal health</em> of the process (e.g., thread pool not deadlocked, JVM not stuck in GC).
+    Readiness probes check ability to serve (including dependency health). Never overlap them.
+  </div>
+
+  <!-- ── 13.6 CHAOS ENGINEERING ── -->
+  <h3>13.6 Chaos Engineering</h3>
+
+  <h4>13.6.1 Principles &amp; Chaos Monkey</h4>
+  <div class="callout-insight">
+    <strong>Chaos Engineering Principle (Netflix):</strong> "If you're not deliberately breaking things in
+    controlled experiments, you'll be broken by uncontrolled incidents." Chaos Engineering is the discipline
+    of experimenting on a system to build confidence in its ability to withstand turbulent conditions in
+    production. It is <em>not</em> random destruction — it requires a steady-state hypothesis, minimal
+    blast radius, controlled execution, and learning from results.
+  </div>
+
+  <div class="code-block">
+    <div class="code-label">Chaos Experiment Workflow (Principles of Chaos Engineering)</div>
+    <pre>
+# 1. Define steady state (measurable baseline)
+Hypothesis: "Payment service maintains >99.9% success rate and
+             p99 latency &lt;500ms during single pod failure"
+
+Steady-state metrics:
+  - http_success_rate: 0.9998 (current)
+  - http_p99_latency_ms: 180ms (current)
+  - error_budget_remaining: 94%
+
+# 2. Vary real-world events (failure injection)
+Experiments (ascending blast radius):
+  Phase 1 (pod failure):     Kill 1 random pod → measure recovery
+  Phase 2 (network):         Inject 200ms latency on DB calls → measure cascade
+  Phase 3 (dependency):      Drop external gateway responses → measure fallback
+  Phase 4 (resource):        CPU stress on 2 nodes → measure HPA response
+  Phase 5 (region):          Simulate AZ failure → measure failover
+
+# 3. Run in production (with small blast radius)
+# Use Chaos Mesh (CNCF) for Kubernetes:
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: payment-pod-kill
+spec:
+  action: pod-kill
+  mode: one              # Kill one pod
+  selector:
+    namespaces: [production]
+    labelSelectors:
+      app: payment-service
+  scheduler:
+    cron: "@every 1h"    # Kill one pod every hour (Netflix-style)
+  duration: "1m"
+
+# 4. Measure impact and compare to hypothesis
+# 5. Fix weaknesses discovered, then expand blast radius
+# 6. Automate (Game Days → continuous chaos)</pre>
+  </div>
+
+  <!-- ── 13.7 CAPACITY PLANNING ── -->
+  <h3>13.7 Capacity Planning &amp; Auto-Scaling</h3>
+
+  <div class="code-block">
+    <div class="code-label">Capacity Planning — Traffic Forecasting &amp; Cost Optimization</div>
+    <pre>
+# Capacity planning formula:
+# Required_pods = ceil(peak_RPS / RPS_per_pod) × safety_factor
+
+# Example: Payment service
+#   Peak traffic: 5,000 RPS (Black Friday projection)
+#   Benchmarked throughput per pod: 500 RPS (CPU target 60%)
+#   Safety factor: 1.3 (30% headroom)
+#   Required pods = ceil(5000 / 500) × 1.3 = 13 pods
+
+# Vertical Pod Autoscaler (VPA) — right-sizing:
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: payment-service-vpa
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: payment-service
+  updatePolicy:
+    updateMode: "Off"  # Recommendation only; don't auto-evict in prod
+  resourcePolicy:
+    containerPolicies:
+      - containerName: payment-service
+        minAllowed:
+          cpu: 250m
+          memory: 256Mi
+        maxAllowed:
+          cpu: 4
+          memory: 4Gi
+
+# Cost optimization tactics:
+# 1. Spot/Preemptible instances for stateless pods (60-80% savings)
+#    → Use PodDisruptionBudget to handle evictions gracefully
+# 2. KEDA (Kubernetes Event-Driven Autoscaler) — scale to zero on Kafka lag
+# 3. Cluster Autoscaler — scale node pools based on pending pods
+# 4. Right-size with VPA recommendations + monthly review
+# 5. Node bin-packing: spread replicas across fewer, larger nodes
+
+# KEDA — scale on Kafka consumer lag
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: payment-consumer-scaler
+spec:
+  scaleTargetRef:
+    name: payment-consumer
+  minReplicaCount: 1
+  maxReplicaCount: 50
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: kafka:9092
+        consumerGroup: payment-processors
+        topic: payment-events
+        lagThreshold: "100"  # Scale when lag > 100 per partition</pre>
+  </div>
+
+  <!-- ── 13.8 GRACEFUL SHUTDOWN ── -->
+  <h3>13.8 Graceful Shutdown: SIGTERM Handling &amp; Connection Draining</h3>
+
+  <div class="code-block">
+    <div class="code-label">Java Spring Boot — Graceful Shutdown with In-Flight Request Completion</div>
+    <pre>
+# application.yml — built-in graceful shutdown (Spring Boot 2.3+)
+server:
+  shutdown: graceful          # Wait for in-flight requests to complete
+spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 30s  # Max wait time
+
+# What happens on SIGTERM:
+# 1. Spring marks context as shutting down
+# 2. Tomcat stops accepting new connections (readiness probe fails → removed from LB)
+# 3. In-flight requests complete (up to 30s)
+# 4. @PreDestroy beans called (close DB connections, flush metrics)
+# 5. JVM exits with code 0
+
+// For custom cleanup (Kafka consumer, scheduled tasks, async jobs):
+@Component
+public class GracefulShutdownHandler {
+    private final KafkaListenerEndpointRegistry kafkaRegistry;
+    private final ExecutorService asyncTaskPool;
+    private final MeterRegistry metrics;
+    
+    @PreDestroy
+    public void onShutdown() throws InterruptedException {
+        log.info("Shutdown initiated — draining in-flight work");
+        
+        // 1. Stop consuming new Kafka messages
+        kafkaRegistry.stop();
+        
+        // 2. Wait for async tasks to complete (max 25s)
+        asyncTaskPool.shutdown();
+        boolean finished = asyncTaskPool.awaitTermination(25, TimeUnit.SECONDS);
+        if (!finished) {
+            log.warn("Async tasks did not complete within shutdown window");
+            asyncTaskPool.shutdownNow();  // Cancel remaining
+        }
+        
+        // 3. Flush buffered metrics to Prometheus (avoid data gap)
+        metrics.close();
+        
+        log.info("Graceful shutdown complete");
+    }
+}
+
+// Kubernetes shutdown sequence:
+// t=0:  SIGTERM sent to container
+// t=0:  preStop hook executes (sleep 5s to let LB drain)
+// t=5:  Spring graceful shutdown begins
+// t=5:  Readiness probe starts failing → pod removed from service endpoints
+// t=5-35: In-flight requests drain (30s window)
+// t=35: @PreDestroy called
+// t=60: terminationGracePeriodSeconds expires → SIGKILL (force kill)
+// → Set terminationGracePeriodSeconds > preStop + request drain window
+
+# Rule of thumb:
+# terminationGracePeriodSeconds = preStop_duration + max_request_timeout + 10s buffer
+# Example: 5s (preStop) + 30s (drain) + 10s = 45s minimum</pre>
+  </div>
+
+  <div class="callout-production">
+    <strong>Production — The Shutdown Race Condition:</strong>
+    Kubernetes sends SIGTERM and simultaneously updates endpoint lists across nodes. Due to
+    eventual consistency in iptables/IPVS propagation, a load balancer may still route requests
+    to a shutting-down pod for 5-10 seconds after SIGTERM. The <code>preStop: sleep 5</code> hack
+    exists specifically to absorb this gap — the pod waits 5 seconds before starting its shutdown
+    sequence, allowing endpoint update propagation to complete first. Without this, 503 errors
+    are guaranteed during every rolling deploy.
+  </div>
+
+  <!-- ── 13.9 FEATURE FLAGS ── -->
+  <h3>13.9 Feature Flags &amp; Dark Launches</h3>
+  <div class="code-block">
+    <div class="code-label">Java — LaunchDarkly SDK Feature Flag Pattern</div>
+    <pre>
+@Service
+public class PaymentService {
+    private final LDClient ldClient;
+    
+    public PaymentResult processPayment(PaymentRequest request) {
+        // Create user context for targeting
+        LDContext context = LDContext.builder(request.getUserId())
+            .set("country", request.getCountry())
+            .set("plan", request.getUserPlan())    // target premium users first
+            .set("region", request.getRegion())
+            .build();
+        
+        // Evaluate feature flag with default fallback
+        boolean useNewProcessor = ldClient.boolVariation(
+            "new-payment-processor-v2", context, false);
+        
+        if (useNewProcessor) {
+            // New code path — dark launch, shadow, or gradual rollout
+            return newPaymentProcessor.charge(request);
+        } else {
+            return legacyPaymentProcessor.charge(request);
+        }
+    }
+}
+
+// Feature flag strategies:
+// 1. Kill switch: instant disable in production without deploy
+// 2. Percentage rollout: 0% → 1% → 10% → 50% → 100%
+// 3. User segment targeting: beta users, employees, specific countries
+// 4. Dark launch: new code runs in parallel but result discarded
+//    → compare outputs to validate correctness before exposing
+// 5. Canary by user ID: deterministic (same user always sees same variant)
+
+// Operational excellence:
+// - Flag inventory: delete flags after full rollout (tech debt)
+// - Default values must be safe-to-serve if SDK connection fails
+// - Evaluate flags once per request, cache in request scope</pre>
+  </div>
+
+  <!-- ── 13.10 INTERVIEW Q&A ── -->
+  <h3>13.10 Interview Q&amp;A — Production Engineering</h3>
+
+  <div class="qa-block">
+    <div class="qa-question">Q6: Explain the difference between RPO and RTO with a concrete example.</div>
+    <div class="qa-answer">
+      <strong>RPO (Recovery Point Objective)</strong> is about data: "How much data can we afford to lose?"
+      <strong>RTO (Recovery Time Objective)</strong> is about time: "How long can we be down?"<br/><br/>
+      Example — e-commerce checkout DB: RPO=5 minutes means we tolerate losing the last 5 minutes of orders
+      in a disaster. This implies async replication at most 5 minutes behind. RTO=15 minutes means
+      checkout must be restored within 15 minutes. This implies warm standby with automated failover, not
+      backup restore (which could take hours).<br/><br/>
+      Trade-off: achieving RPO=0 requires synchronous replication — this adds ~network RTT (e.g., 2ms
+      cross-AZ) to every write, impacting write latency. Achieving RTO=0 requires active-active with
+      instant failover — 2× infrastructure cost. Most businesses optimise RPO and RTO based on revenue
+      impact of downtime vs cost of DR infrastructure.
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q7: What is the difference between liveness and readiness probes? Describe a scenario where getting this wrong causes a production incident.</div>
+    <div class="qa-answer">
+      <strong>Liveness</strong>: "Is the process alive?" Failure → Kubernetes restarts the container.
+      <strong>Readiness</strong>: "Can this pod handle traffic?" Failure → removed from Service endpoints, no restart.<br/><br/>
+      <strong>Incident scenario</strong>: Team adds DB health check to the liveness probe. Primary DB goes down
+      for maintenance. All 20 application pods fail their liveness probe simultaneously (DB unreachable).
+      Kubernetes restarts all 20 pods. Each restarting pod also fails liveness (DB still down), so they
+      all restart again — a crash loop. The application is now completely unavailable even though it was
+      previously serving cached reads and degraded writes just fine. The DB recovers, but the restart storm
+      takes 3 more minutes to stabilise.<br/><br/>
+      <strong>Correct design</strong>: Liveness checks only the local process health (e.g., Spring Actuator's
+      <code>/actuator/health/liveness</code> — checks JVM threads and application state only). Readiness
+      checks DB connectivity and downstream deps (<code>/actuator/health/readiness</code>). DB outage
+      → pods become not-ready (traffic stops, no crash loop) → DB recovers → pods become ready again.
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q8: How do you handle database schema migrations during zero-downtime deployments?</div>
+    <div class="qa-answer">
+      Zero-downtime migrations require the schema to be backward-compatible across the old and new version
+      simultaneously (since both run during a rolling deploy).<br/><br/>
+      <strong>Expand-Contract (3-phase) pattern</strong>:<br/>
+      <strong>Phase 1 (Expand)</strong>: Add new column as nullable (or with default). Deploy old code —
+      it ignores the new column. New code starts writing to it.<br/>
+      <strong>Phase 2 (Migrate)</strong>: Backfill existing rows. Both old and new code run; old reads old column,
+      new reads new column. Validate data.<br/>
+      <strong>Phase 3 (Contract)</strong>: Drop old column after full rollout. Now only new code runs.<br/><br/>
+      Never rename a column in a single migration — this breaks the running old version immediately.
+      Use tools like Flyway (versioned migrations, checksums) or Liquibase (XML/YAML changesets) with
+      Kubernetes init containers to run migrations before the app starts.
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q9: How would you design a system to achieve 99.99% availability?</div>
+    <div class="qa-answer">
+      99.99% allows only 52 minutes of downtime per year — roughly 4 minutes per month. This requires:<br/><br/>
+      <strong>No single point of failure (SPOF)</strong>: Every component must have redundancy. Load balancer
+      pair (primary + secondary). DB primary + synchronous standby in another AZ. Cache cluster (Redis Sentinel
+      or Cluster mode). Kafka with RF=3, min.insync.replicas=2.<br/><br/>
+      <strong>Multi-AZ by default</strong>: Spread pods across 3 AZs with anti-affinity rules. AZ failure
+      should shed ~33% capacity, not cause outage.<br/><br/>
+      <strong>Automated failover</strong>: Manual runbook-based failover contributes minutes to RTO.
+      Use Route 53 health checks, RDS Multi-AZ auto-promotion, Kubernetes pod restart — all automated.<br/><br/>
+      <strong>Zero-downtime deployments</strong>: Blue-green or canary — each deploy is a potential availability
+      event. Rolling deploys with maxUnavailable=0.<br/><br/>
+      <strong>Graceful degradation</strong>: Circuit breakers on all external deps. Fallback logic for
+      non-critical features. Maintenance page that still accepts and queues critical operations.<br/><br/>
+      <strong>Error budget culture</strong>: Track every minute of downtime. Freeze feature work when budget
+      is 50% consumed. Run chaos experiments to validate resilience.
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q10: What is chaos engineering and how do you implement it without causing customer impact?</div>
+    <div class="qa-answer">
+      Chaos engineering is the discipline of intentionally injecting failures into production systems to
+      verify that they can withstand those failures — before a real incident exposes a weakness.<br/><br/>
+      <strong>Safe implementation</strong>:<br/>
+      (1) <strong>Start in staging/pre-prod</strong>: Build confidence that your monitoring catches the failure.
+      (2) <strong>Define steady state</strong>: Quantify "healthy" (SLO metrics at baseline) before the experiment.
+      (3) <strong>Minimal blast radius</strong>: Start with single pod kills, not zone failures.
+      (4) <strong>Feature flags as kill switch</strong>: Chaos framework must have an abort mechanism.
+      (5) <strong>Time-box experiments</strong>: 15-minute windows during business hours with on-call ready.
+      (6) <strong>Measure, not just observe</strong>: Auto-rollback if SLO breach detected.<br/><br/>
+      Tools: Chaos Mesh (CNCF, Kubernetes-native), LitmusChaos, Netflix Chaos Monkey (JVM termination),
+      AWS Fault Injection Simulator (FIS). Netflix runs Chaos Monkey in production 24/7 — they've built
+      enough resilience that a random pod kill triggers automatic recovery without human intervention.
+      That is the goal: chaos experiments are <em>tests</em>, not production incidents.
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q11: Walk me through how you would debug a memory leak in a Java microservice running in Kubernetes.</div>
+    <div class="qa-answer">
+      <strong>Step 1 — Confirm with metrics</strong>: Check <code>jvm_memory_used_bytes{area="heap"}</code>
+      in Grafana. If it grows over hours without dropping (even after GC), it's a leak. Correlate with
+      GC pause time — frequent full GC with shrinking heap → classic leak.<br/><br/>
+      <strong>Step 2 — Heap dump without downtime</strong>:
+      <code>kubectl exec -it &lt;pod> -- jcmd &lt;pid> GC.heap_dump /tmp/heap.hprof</code> then
+      <code>kubectl cp &lt;pod>:/tmp/heap.hprof ./heap.hprof</code>. Or configure JVM with
+      <code>-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/dumps</code> and mount an emptyDir volume.<br/><br/>
+      <strong>Step 3 — Analyse</strong>: Open with Eclipse MAT or VisualVM. Look for "leak suspects"
+      report. Common culprits: unbounded caches (HashMap in static field), ThreadLocal not cleared,
+      Hibernate first-level cache growing unbounded in long transactions, connection pool leak,
+      listeners not deregistered.<br/><br/>
+      <strong>Step 4 — Reproduce locally</strong>: Write load test with jMeter/Gatling. Profile with
+      JProfiler or async-profiler: <code>profiler.sh -d 60 -f flamegraph.html &lt;pid></code>.<br/><br/>
+      <strong>Step 5 — Short-term mitigation</strong>: Set a JVM restart schedule (janky but buys time);
+      increase memory limit; tune GC (-XX:+UseG1GC, G1HeapRegionSize). Fix in code and validate with
+      heap analysis across 24h load test before promoting to production.
+    </div>
+  </div>
+
+  <!-- ── TOOLS REFERENCE ── -->
+  <h3>13.11 Production Tooling Reference</h3>
+  <div class="comparison-table">
+    <table>
+      <thead>
+        <tr>
+          <th>Category</th>
+          <th>Open Source</th>
+          <th>Cloud Managed</th>
+          <th>Commercial SaaS</th>
+          <th>Key Decision Factor</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Metrics</strong></td>
+          <td>Prometheus + Thanos</td>
+          <td>Amazon Managed Prometheus, Google Managed Prometheus</td>
+          <td>Datadog, New Relic</td>
+          <td>Cardinality limits, retention cost, PromQL compatibility</td>
+        </tr>
+        <tr>
+          <td><strong>Logging</strong></td>
+          <td>ELK Stack, Loki + Grafana</td>
+          <td>CloudWatch Logs, GCP Cloud Logging</td>
+          <td>Datadog, Splunk</td>
+          <td>Log volume cost; structured query speed; retention</td>
+        </tr>
+        <tr>
+          <td><strong>Tracing</strong></td>
+          <td>Jaeger, Zipkin, Tempo</td>
+          <td>AWS X-Ray, GCP Cloud Trace</td>
+          <td>Datadog APM, Honeycomb, Lightstep</td>
+          <td>Sampling cost; tail-based support; OTel compatibility</td>
+        </tr>
+        <tr>
+          <td><strong>Alerting</strong></td>
+          <td>Prometheus Alertmanager</td>
+          <td>CloudWatch Alarms</td>
+          <td>PagerDuty, OpsGenie, Squadcast</td>
+          <td>On-call scheduling; escalation policy; mobile app quality</td>
+        </tr>
+        <tr>
+          <td><strong>Chaos</strong></td>
+          <td>Chaos Mesh, LitmusChaos</td>
+          <td>AWS FIS, Azure Chaos Studio</td>
+          <td>Gremlin</td>
+          <td>Kubernetes-native integration; safety controls</td>
+        </tr>
+        <tr>
+          <td><strong>Deployment</strong></td>
+          <td>Argo Rollouts, Flagger, Helm</td>
+          <td>AWS CodeDeploy, GCP Cloud Deploy</td>
+          <td>Harness, Spinnaker</td>
+          <td>Canary automation; rollback speed; GitOps integration</td>
+        </tr>
+        <tr>
+          <td><strong>Feature Flags</strong></td>
+          <td>Unleash, Flagsmith</td>
+          <td>AWS AppConfig</td>
+          <td>LaunchDarkly, Split.io</td>
+          <td>Targeting rules; SDK latency; audit trail; SSO</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout-production">
+    <strong>Senior Engineer Checklist — Production Readiness Review:</strong>
+    Before launching a new service, verify: (1) RED dashboard created and linked in runbook; (2) SLOs
+    defined with error budget policy; (3) Alerting on burn rate (not raw thresholds); (4) Distributed
+    tracing instrumented with sampling; (5) Structured JSON logging with correlation IDs; (6) Liveness
+    and readiness probes correctly differentiated; (7) Graceful shutdown handles SIGTERM with drain period;
+    (8) HPA configured with conservative scale-down; (9) PDB ensures N-1 availability during node drain;
+    (10) Chaos experiment planned for first 30 days; (11) On-call runbook reviewed by team; (12) DR
+    procedure tested (recovery drill).
+  </div>
+</section>
+<!-- end ch-production -->

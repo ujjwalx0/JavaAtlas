@@ -1,0 +1,571 @@
+<!-- System 10: Video Streaming Platform -->
+<h3 id="video-streaming">10. Video Streaming Platform (YouTube/Netflix)</h3>
+<p>Designing a video streaming platform involves handling massive amounts of bandwidth, efficiently processing large binary files, and ensuring low latency for viewers across the globe. The core challenges lie in transcoding, chunking, and content delivery.</p>
+
+<div class="topic-grid">
+    <div class="topic-card">
+        <h4>Functional Requirements</h4>
+        <ul>
+            <li>Users can upload videos.</li>
+            <li>Users can stream videos across different devices seamlessly.</li>
+            <li>Adaptive bitrate streaming (changing quality based on network).</li>
+            <li>Search and discover videos.</li>
+        </ul>
+    </div>
+    <div class="topic-card">
+        <h4>Non-Functional Requirements</h4>
+        <ul>
+            <li><strong>High Availability:</strong> Streaming must be highly available (99.99%).</li>
+            <li><strong>Low Latency:</strong> Minimal buffering time before playback begins.</li>
+            <li><strong>Scalability:</strong> Handle viral videos with millions of concurrent viewers.</li>
+            <li><strong>Consistency:</strong> Eventual consistency is acceptable for newly uploaded videos.</li>
+        </ul>
+    </div>
+</div>
+
+<h4>Capacity Estimation</h4>
+<div class="metric-row">
+    <div class="metric-card">
+        <div class="metric-value">100M</div>
+        <div class="metric-label">DAU (Daily Active Users)</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-value">5 GB</div>
+        <div class="metric-label">Avg Upload Size/Min</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-value">150 PB</div>
+        <div class="metric-label">Storage / Year</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-value">50 Tbps</div>
+        <div class="metric-label">Egress Bandwidth</div>
+    </div>
+</div>
+
+<h4>High-Level Architecture</h4>
+<div class="diagram-container">
+    <svg viewBox="0 0 800 500" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+        <rect width="800" height="500" fill="#1a1a2e" rx="10" />
+        <!-- Client -->
+        <rect x="50" y="220" width="100" height="60" rx="8" fill="#4f8ef7" />
+        <text x="100" y="255" fill="#fff" font-family="system-ui, sans-serif" font-size="16" text-anchor="middle">Client</text>
+        
+        <!-- API Gateway -->
+        <rect x="220" y="200" width="80" height="100" rx="8" fill="#e06c75" />
+        <text x="260" y="255" fill="#fff" font-family="system-ui, sans-serif" font-size="14" text-anchor="middle">API GW</text>
+        
+        <!-- Upload Service -->
+        <rect x="360" y="80" width="120" height="60" rx="8" fill="#98c379" />
+        <text x="420" y="115" fill="#1a1a2e" font-family="system-ui, sans-serif" font-weight="bold" font-size="14" text-anchor="middle">Upload Service</text>
+
+        <!-- Streaming Service -->
+        <rect x="360" y="360" width="120" height="60" rx="8" fill="#98c379" />
+        <text x="420" y="395" fill="#1a1a2e" font-family="system-ui, sans-serif" font-weight="bold" font-size="14" text-anchor="middle">Stream Service</text>
+
+        <!-- Original Storage -->
+        <path d="M560 80 Q 600 70 640 80 L 640 130 Q 600 140 560 130 Z" fill="#c678dd"/>
+        <path d="M560 80 Q 600 90 640 80" fill="none" stroke="#a052b5" stroke-width="2"/>
+        <text x="600" y="110" fill="#fff" font-family="system-ui, sans-serif" font-size="12" text-anchor="middle">Original Video S3</text>
+
+        <!-- Transcoding Pipeline -->
+        <rect x="540" y="180" width="120" height="140" rx="8" stroke="#4f8ef7" stroke-dasharray="5,5" fill="none" />
+        <text x="600" y="200" fill="#4f8ef7" font-family="system-ui, sans-serif" font-size="12" text-anchor="middle">Transcoding Pipeline</text>
+        <rect x="560" y="220" width="80" height="30" rx="4" fill="#e5c07b" />
+        <text x="600" y="240" fill="#1a1a2e" font-family="system-ui, sans-serif" font-size="10" text-anchor="middle">Message Queue</text>
+        <rect x="560" y="270" width="80" height="30" rx="4" fill="#d19a66" />
+        <text x="600" y="290" fill="#1a1a2e" font-family="system-ui, sans-serif" font-size="10" text-anchor="middle">Workers (DAG)</text>
+        
+        <!-- CDN -->
+        <rect x="540" y="360" width="120" height="60" rx="8" fill="#56b6c2" />
+        <text x="600" y="395" fill="#1a1a2e" font-family="system-ui, sans-serif" font-weight="bold" font-size="16" text-anchor="middle">Global CDN</text>
+
+        <!-- Metadata DB -->
+        <path d="M360 220 Q 420 210 480 220 L 480 270 Q 420 280 360 270 Z" fill="#c678dd"/>
+        <path d="M360 220 Q 420 230 480 220" fill="none" stroke="#a052b5" stroke-width="2"/>
+        <text x="420" y="250" fill="#fff" font-family="system-ui, sans-serif" font-size="12" text-anchor="middle">Metadata DB (SQL)</text>
+
+        <!-- Arrows -->
+        <path d="M150 240 L 210 240" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+        <path d="M260 200 L 260 110 L 350 110" stroke="#fff" stroke-width="2" fill="none" marker-end="url(#arrow)" />
+        <path d="M260 300 L 260 390 L 350 390" stroke="#fff" stroke-width="2" fill="none" marker-end="url(#arrow)" />
+        <path d="M480 110 L 550 110" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+        <path d="M600 140 L 600 170" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+        <path d="M600 325 L 600 350" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+        <path d="M480 390 L 530 390" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+        <path d="M420 140 L 420 210" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+        
+        <defs>
+            <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto" markerUnits="strokeWidth">
+                <path d="M0,0 L0,6 L9,3 z" fill="#fff" />
+            </marker>
+        </defs>
+    </svg>
+</div>
+
+<h4>Key Design Decisions</h4>
+<div class="two-col">
+    <div>
+        <h5>1. Chunking and Formats</h5>
+        <p>Videos are split into chunks (e.g., 2-10 seconds) to enable faster loading and parallel processing. We use formats like HLS (HTTP Live Streaming) or MPEG-DASH. Adaptive Bitrate Streaming (ABR) is achieved by providing different resolutions (360p, 720p, 1080p, 4K) of the same chunk, seamlessly shifting quality based on network speed.</p>
+    </div>
+    <div>
+        <h5>2. Asynchronous Transcoding (DAG)</h5>
+        <p>Transcoding is extremely CPU-intensive. An uploaded video triggers an event via Kafka/RabbitMQ. A Directed Acyclic Graph (DAG) scheduler orchestrates workers to extract audio, generate thumbnails, watermark, and transcode chunks concurrently.</p>
+    </div>
+</div>
+
+<div class="callout-production">
+    <strong>Production Consideration:</strong> Uploading large videos directly to application servers risks OOM and network timeouts. Always use <em>Pre-Signed URLs</em> to allow clients to upload binary data directly to S3/Cloud Storage, completely bypassing your API servers.
+</div>
+
+<h4>Database Schema (Key Tables)</h4>
+<table class="comparison-table">
+    <thead>
+        <tr>
+            <th>Table Name</th>
+            <th>Primary Key</th>
+            <th>Key Columns</th>
+            <th>Purpose</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td><code>users</code></td>
+            <td><code>user_id</code></td>
+            <td>email, channel_name, created_at</td>
+            <td>Store user profiles.</td>
+        </tr>
+        <tr>
+            <td><code>videos</code></td>
+            <td><code>video_id</code></td>
+            <td>user_id, title, status (processing, active), s3_url</td>
+            <td>Core metadata for the video. Indexed on user_id.</td>
+        </tr>
+        <tr>
+            <td><code>video_chunks</code></td>
+            <td><code>chunk_id</code></td>
+            <td>video_id, resolution, sequence_num, cdn_url</td>
+            <td>Locates specific chunks for streaming.</td>
+        </tr>
+    </tbody>
+</table>
+
+<h4>Scaling Bottlenecks & Solutions</h4>
+<ul>
+    <li><strong>CDN Edge Optimization:</strong> Hot videos are aggressively cached at CDN edge nodes. Tail videos (infrequently watched) might be evicted and streamed from origin (S3).</li>
+    <li><strong>Thundering Herd (Viral Videos):</strong> If a viral video is requested globally before CDN propagation, origin servers crash. <em>Solution:</em> Implement request coalescing at the CDN or reverse proxy layer.</li>
+</ul>
+
+<div class="qa-block">
+    <div class="qa-question">Interview Follow-Up: How do you handle resumed uploads if a user's network drops at 90%?</div>
+    <div class="qa-answer">We implement multipart uploads. The client breaks the 5GB file into 50MB parts. Each part is uploaded independently with its own pre-signed URL and a part number. If a part fails, only that 50MB segment is retried. Once all parts are uploaded, the client calls a `complete_upload` endpoint, and S3 merges the parts into a single object.</div>
+</div>
+
+<hr/>
+
+<!-- System 11: Ticket Booking System -->
+<h3 id="ticket-booking">11. Ticket Booking System (BookMyShow/Ticketmaster)</h3>
+<p>Ticket booking systems are the classic concurrency and distributed locking challenge. The ultimate goal is to ensure that a single seat is never sold to two different people, even under immense load (e.g., Taylor Swift Eras Tour).</p>
+
+<div class="topic-grid">
+    <div class="topic-card">
+        <h4>Functional Requirements</h4>
+        <ul>
+            <li>Users can view cities, theaters, movies, and showtimes.</li>
+            <li>Users can view seat layouts and select seats.</li>
+            <li>Hold seats temporarily while payment processes (e.g., 10 minutes).</li>
+            <li>Complete payment to confirm booking.</li>
+        </ul>
+    </div>
+    <div class="topic-card">
+        <h4>Non-Functional Requirements</h4>
+        <ul>
+            <li><strong>High Concurrency:</strong> Must handle millions of requests for a hyped event exactly at release time.</li>
+            <li><strong>Strict Consistency:</strong> ACID properties are non-negotiable for booking. No double-booking.</li>
+            <li><strong>Fairness:</strong> First-come, first-served mechanism for high-demand queues.</li>
+        </ul>
+    </div>
+</div>
+
+<h4>Capacity Estimation</h4>
+<div class="metric-row">
+    <div class="metric-card">
+        <div class="metric-value">3M</div>
+        <div class="metric-label">Peak Concurrent Users</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-value">50k/sec</div>
+        <div class="metric-label">Peak Search QPS</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-value">5k/sec</div>
+        <div class="metric-label">Peak Booking QPS</div>
+    </div>
+</div>
+
+<h4>High-Level Architecture</h4>
+<div class="diagram-container">
+    <svg viewBox="0 0 800 500" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+        <rect width="800" height="500" fill="#1a1a2e" rx="10" />
+        
+        <rect x="50" y="220" width="80" height="60" rx="8" fill="#4f8ef7" />
+        <text x="90" y="255" fill="#fff" font-family="system-ui, sans-serif" font-size="14" text-anchor="middle">Clients</text>
+        
+        <rect x="180" y="200" width="80" height="100" rx="8" fill="#e06c75" />
+        <text x="220" y="245" fill="#fff" font-family="system-ui, sans-serif" font-size="14" text-anchor="middle">API GW /</text>
+        <text x="220" y="265" fill="#fff" font-family="system-ui, sans-serif" font-size="14" text-anchor="middle">Wait Q</text>
+
+        <rect x="320" y="100" width="120" height="60" rx="8" fill="#98c379" />
+        <text x="380" y="135" fill="#1a1a2e" font-family="system-ui, sans-serif" font-weight="bold" font-size="14" text-anchor="middle">Search Svc</text>
+
+        <rect x="320" y="220" width="120" height="60" rx="8" fill="#e5c07b" />
+        <text x="380" y="255" fill="#1a1a2e" font-family="system-ui, sans-serif" font-weight="bold" font-size="14" text-anchor="middle">Booking Svc</text>
+
+        <rect x="320" y="340" width="120" height="60" rx="8" fill="#d19a66" />
+        <text x="380" y="375" fill="#1a1a2e" font-family="system-ui, sans-serif" font-weight="bold" font-size="14" text-anchor="middle">Payment Svc</text>
+
+        <!-- Search ElasticSearch -->
+        <path d="M500 100 Q 540 90 580 100 L 580 150 Q 540 160 500 150 Z" fill="#56b6c2"/>
+        <path d="M500 100 Q 540 110 580 100" fill="none" stroke="#2b5d63" stroke-width="2"/>
+        <text x="540" y="130" fill="#1a1a2e" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" text-anchor="middle">ElasticSearch</text>
+
+        <!-- Redis Cache / Lock -->
+        <path d="M500 220 Q 540 210 580 220 L 580 270 Q 540 280 500 270 Z" fill="#e06c75"/>
+        <path d="M500 220 Q 540 230 580 220" fill="none" stroke="#b04f56" stroke-width="2"/>
+        <text x="540" y="250" fill="#fff" font-family="system-ui, sans-serif" font-size="12" text-anchor="middle">Redis (Locks)</text>
+
+        <!-- Relational DB -->
+        <path d="M640 220 Q 680 210 720 220 L 720 370 Q 680 380 640 370 Z" fill="#c678dd"/>
+        <path d="M640 220 Q 680 230 720 220" fill="none" stroke="#a052b5" stroke-width="2"/>
+        <text x="680" y="295" fill="#fff" font-family="system-ui, sans-serif" font-size="14" text-anchor="middle">RDBMS</text>
+        <text x="680" y="315" fill="#fff" font-family="system-ui, sans-serif" font-size="10" text-anchor="middle">(PostgreSQL)</text>
+
+        <!-- Arrows -->
+        <path d="M130 250 L 170 250" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+        <path d="M260 220 L 310 140" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+        <path d="M260 250 L 310 250" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+        <path d="M260 280 L 310 360" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+
+        <path d="M440 130 L 490 130" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+        <path d="M440 250 L 490 250" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+        <path d="M580 250 L 630 250" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+        <path d="M440 370 L 630 370" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+    </svg>
+</div>
+
+<h4>Key Design Decisions</h4>
+<div class="two-col">
+    <div>
+        <h5>1. Concurrency and Distributed Locks</h5>
+        <p>When multiple users click on the same seat, we use Redis for a fast distributed lock (e.g., Redlock algorithm or simply `SETNX` with a 10-minute TTL). Only the user who acquires the lock can proceed to payment. If they fail to pay within 10 minutes, the TTL expires, and the seat is released back to the pool.</p>
+    </div>
+    <div>
+        <h5>2. Virtual Waiting Room (Queue)</h5>
+        <p>For high-demand events, we cannot allow 1 million users to hit the DB simultaneously. We route users to a CDN-level Virtual Waiting Room. Users are issued a token and polled. We trickle them into the booking microservice at a controlled rate (e.g., 5,000 QPS) that the backend DB can comfortably process.</p>
+    </div>
+</div>
+
+<div class="callout-insight">
+    <strong>Isolation Levels:</strong> For the actual RDBMS transaction creating the booking, use <code>READ COMMITTED</code> with a <code>SELECT ... FOR UPDATE</code> query to achieve pessimistic row-level locking on the `show_seats` table. This prevents double bookings at the database level as an ultimate safety net if the Redis lock fails.
+</div>
+
+<h4>Database Schema</h4>
+<p>The core tables require a relational database to ensure ACID compliance during booking.</p>
+<table class="comparison-table">
+    <thead>
+        <tr>
+            <th>Table Name</th>
+            <th>Primary Key</th>
+            <th>Description</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td><code>shows</code></td>
+            <td><code>show_id</code></td>
+            <td>movie_id, theater_id, start_time, end_time</td>
+        </tr>
+        <tr>
+            <td><code>show_seats</code></td>
+            <td><code>show_seat_id</code></td>
+            <td>show_id, seat_id, status (AVAILABLE, RESERVED, BOOKED)</td>
+        </tr>
+        <tr>
+            <td><code>bookings</code></td>
+            <td><code>booking_id</code></td>
+            <td>user_id, show_id, total_amount, status (PENDING, CONFIRMED)</td>
+        </tr>
+    </tbody>
+</table>
+
+<h4>Scaling Bottlenecks & Solutions</h4>
+<ul>
+    <li><strong>Read Heavy Search:</strong> 99% of requests are just users checking seat availability. We offload all search and static show data to Elasticsearch and Redis. The RDBMS is hit strictly for write transactions.</li>
+    <li><strong>SPOF Database:</strong> A single primary DB can become a bottleneck. We partition the database by `theater_id` or `city_id` since users generally book tickets in a specific geography.</li>
+</ul>
+
+<div class="qa-block">
+    <div class="qa-question">Interview Follow-Up: How do you handle a scenario where Redis goes down while holding locks?</div>
+    <div class="qa-answer">If Redis crashes, temporary locks might be lost, leading to potential race conditions if we rely solely on Redis. This is why the DB is the source of truth. The booking transaction executes a <code>SELECT ... FOR UPDATE</code> on the row where <code>status = 'AVAILABLE'</code>. Even if two concurrent requests bypass a failed Redis instance, the RDBMS row-level lock will serialize them, ensuring one succeeds and the other fails due to the state change.</div>
+</div>
+
+<hr/>
+
+<!-- System 12: Ad Click Event Aggregation -->
+<h3 id="ad-click-aggregation">12. Ad Click Event Aggregation</h3>
+<p>Advertising platforms need to process billions of click events per day. The challenge is ingesting high-throughput streams, aggregating them (e.g., clicks per ad per minute), and handling late-arriving events while preventing double counting (exactly-once semantics).</p>
+
+<div class="topic-grid">
+    <div class="topic-card">
+        <h4>Functional Requirements</h4>
+        <ul>
+            <li>Aggregate ad clicks over various time windows (1 min, 5 min, 1 hour).</li>
+            <li>Query aggregated data for advertiser dashboards.</li>
+            <li>Handle duplicate events (click spam or network retries).</li>
+        </ul>
+    </div>
+    <div class="topic-card">
+        <h4>Non-Functional Requirements</h4>
+        <ul>
+            <li><strong>High Throughput:</strong> Process 100,000+ events per second.</li>
+            <li><strong>Low Latency (Dashboard):</strong> Dashboards should reflect near real-time data (&lt; 1 min delay).</li>
+            <li><strong>Fault Tolerance:</strong> No data loss on worker node failures.</li>
+        </ul>
+    </div>
+</div>
+
+<h4>Capacity Estimation</h4>
+<div class="metric-row">
+    <div class="metric-card">
+        <div class="metric-value">10B</div>
+        <div class="metric-label">Events / Day</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-value">120k</div>
+        <div class="metric-label">Peak QPS</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-value">5 TB</div>
+        <div class="metric-label">Raw Storage / Day</div>
+    </div>
+</div>
+
+<h4>High-Level Architecture</h4>
+<div class="diagram-container">
+    <svg viewBox="0 0 800 350" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+        <rect width="800" height="350" fill="#1a1a2e" rx="10" />
+        
+        <rect x="30" y="145" width="80" height="60" rx="8" fill="#4f8ef7" />
+        <text x="70" y="180" fill="#fff" font-family="system-ui, sans-serif" font-size="14" text-anchor="middle">Ad Servers</text>
+        
+        <path d="M160 115 L 240 115 L 260 175 L 240 235 L 160 235 L 180 175 Z" fill="#e06c75" />
+        <text x="210" y="170" fill="#fff" font-family="system-ui, sans-serif" font-size="14" text-anchor="middle" font-weight="bold">Kafka</text>
+        <text x="210" y="190" fill="#fff" font-family="system-ui, sans-serif" font-size="10" text-anchor="middle">(Ingestion)</text>
+
+        <rect x="320" y="130" width="120" height="90" rx="8" fill="#98c379" />
+        <text x="380" y="165" fill="#1a1a2e" font-family="system-ui, sans-serif" font-weight="bold" font-size="14" text-anchor="middle">Stream Proc.</text>
+        <text x="380" y="185" fill="#1a1a2e" font-family="system-ui, sans-serif" font-size="12" text-anchor="middle">(Apache Flink)</text>
+
+        <path d="M500 120 Q 540 110 580 120 L 580 230 Q 540 240 500 230 Z" fill="#c678dd"/>
+        <path d="M500 120 Q 540 130 580 120" fill="none" stroke="#a052b5" stroke-width="2"/>
+        <text x="540" y="170" fill="#fff" font-family="system-ui, sans-serif" font-size="14" text-anchor="middle">Cassandra</text>
+        <text x="540" y="190" fill="#fff" font-family="system-ui, sans-serif" font-size="10" text-anchor="middle">(OLAP Store)</text>
+
+        <rect x="640" y="145" width="100" height="60" rx="8" fill="#d19a66" />
+        <text x="690" y="180" fill="#1a1a2e" font-family="system-ui, sans-serif" font-weight="bold" font-size="14" text-anchor="middle">Dashboard UI</text>
+
+        <path d="M110 175 L 150 175" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+        <path d="M265 175 L 310 175" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+        <path d="M440 175 L 490 175" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+        <path d="M585 175 L 630 175" stroke="#fff" stroke-width="2" marker-end="url(#arrow)" />
+    </svg>
+</div>
+
+<h4>Key Design Decisions</h4>
+<div class="two-col">
+    <div>
+        <h5>1. Event Sourcing with Kafka</h5>
+        <p>Raw click events are immediately pushed to a distributed log (Kafka). This acts as a durable buffer. If the stream processing pipeline goes down, events are safe in Kafka and can be replayed. We partition Kafka by `ad_id` to ensure events for the same ad go to the same partition, preserving order and locality.</p>
+    </div>
+    <div>
+        <h5>2. Stream Processing (Flink)</h5>
+        <p>Apache Flink reads from Kafka, performs tumbling/sliding window aggregations, and writes to the DB. Flink's checkpointing mechanism allows us to achieve <em>exactly-once semantics</em> by maintaining the offset and state transactionally.</p>
+    </div>
+</div>
+
+<div class="callout-warning">
+    <strong>Idempotency and Late Events:</strong> Networks fail. Browsers retry. A click `event_id` must be generated at the client. Flink uses a bloom filter or state store to deduplicate `event_ids`. For late-arriving events (e.g., user went offline), Flink uses watermarking to allow late events to update older aggregation windows dynamically.
+</div>
+
+<h4>Database Schema (Cassandra)</h4>
+<p>Cassandra is chosen because of its exceptional write performance and wide-column data model, perfect for time-series aggregation.</p>
+<pre><code class="language-sql">CREATE TABLE ad_clicks_by_minute (
+    ad_id uuid,
+    click_minute timestamp,
+    click_count counter,
+    PRIMARY KEY ((ad_id), click_minute)
+) WITH CLUSTERING ORDER BY (click_minute DESC);</code></pre>
+
+<h4>Scaling Bottlenecks & Solutions</h4>
+<ul>
+    <li><strong>Hot Partitions:</strong> A viral ad campaign could cause a single Cassandra partition to become a hotspot. <em>Solution:</em> Add a salt to the partition key (e.g., `PRIMARY KEY ((ad_id, shard_id), click_minute)`).</li>
+    <li><strong>Write Amplification:</strong> Aggregating in DB via counter increments can be slow. <em>Solution:</em> Aggregate locally in Flink's memory for 10 seconds before emitting a bulk update to Cassandra.</li>
+</ul>
+
+<div class="qa-block">
+    <div class="qa-question">Interview Follow-Up: How do you prevent hot partitions in Cassandra if a single ad gets 90% of the traffic (e.g., a Super Bowl ad)?</div>
+    <div class="qa-answer">We encounter the "Hot Key" problem. To solve this, we add a salt (shard ID) to the partition key. Instead of <code>PRIMARY KEY ((ad_id), click_minute)</code>, we use <code>PRIMARY KEY ((ad_id, shard_id), click_minute)</code> where <code>shard_id</code> is a random number between 1 and N. Writes are distributed across N nodes. Reads query all N shards for the given ad and sum the results in the application layer.</div>
+</div>
+
+<hr/>
+
+<!-- System 13: Distributed Message Queue -->
+<h3 id="distributed-message-queue">13. Distributed Message Queue (Kafka-like)</h3>
+<p>Designing a system like Apache Kafka requires deep knowledge of disk I/O, network protocols, and distributed consensus. Unlike traditional queues (RabbitMQ), Kafka is essentially a distributed commit log.</p>
+
+<div class="topic-grid">
+    <div class="topic-card">
+        <h4>Functional Requirements</h4>
+        <ul>
+            <li>Producers can publish messages to a topic.</li>
+            <li>Consumers can subscribe to topics and read messages.</li>
+            <li>Data retention for a configurable period (e.g., 7 days).</li>
+        </ul>
+    </div>
+    <div class="topic-card">
+        <h4>Non-Functional Requirements</h4>
+        <ul>
+            <li><strong>High Throughput:</strong> Millions of messages per second.</li>
+            <li><strong>Durability:</strong> Messages must not be lost once acknowledged.</li>
+            <li><strong>Sequential I/O:</strong> Leverage disk capabilities for speed.</li>
+        </ul>
+    </div>
+</div>
+
+<h4>Capacity Estimation</h4>
+<div class="metric-row">
+    <div class="metric-card">
+        <div class="metric-value">100M</div>
+        <div class="metric-label">Messages / Day</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-value">1 KB</div>
+        <div class="metric-label">Avg Message Size</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-value">700 GB</div>
+        <div class="metric-label">Storage (7-Day Retention)</div>
+    </div>
+</div>
+
+<h4>Key Design Decisions</h4>
+<div class="two-col">
+    <div>
+        <h5>1. Append-Only Log & Segments</h5>
+        <p>A topic is divided into partitions. Each partition is mapped to a directory on disk. Data is written to an <em>append-only log</em>. Because disks are extremely fast at sequential writes (often faster than random memory access), this allows insane throughput. The log is split into segments (e.g., 1GB files) to allow easy purging of old data.</p>
+    </div>
+    <div>
+        <h5>2. Pull vs Push Model</h5>
+        <p>We use a <strong>Pull Model</strong> for consumers. If the broker pushed data, a fast producer could overwhelm a slow consumer. By letting the consumer pull data at its own pace, we avoid consumer network congestion. Consumers track their progress using an <em>Offset</em>.</p>
+    </div>
+</div>
+
+<div class="callout-tip">
+    <strong>Zero-Copy Optimization:</strong> To serve data to consumers quickly, the broker uses the OS-level <code>sendfile()</code> system call. This transfers data directly from the disk page cache to the network socket buffer, entirely bypassing the application (user-space) memory!
+</div>
+
+<h4>Storage Architecture</h4>
+<p>A partition directory contains pairs of files: <code>.log</code> (actual data) and <code>.index</code> (offset to byte position mapping).</p>
+<pre><code class="language-text">Topic: "user-events" -> Partition 0 -> /data/user-events-0/
+  ├── 00000000000000000000.log    (Messages 0 to 4999)
+  ├── 00000000000000000000.index  (Sparse index for quick lookups)
+  ├── 00000000000000005000.log    (Messages 5000 to ...)
+  └── 00000000000000005000.index</code></pre>
+
+<h4>Scaling Bottlenecks & Solutions</h4>
+<ul>
+    <li><strong>Disk I/O Bottleneck:</strong> When producers write, flushing to disk immediately (`fsync`) drops throughput. <em>Solution:</em> Write to OS Page Cache and rely on OS background flushing, replicating the data to another broker for durability before acking.</li>
+    <li><strong>Rebalancing:</strong> Adding a new broker requires moving massive partitions. <em>Solution:</em> Use partition reassignment scripts during off-peak hours to migrate segment files.</li>
+</ul>
+
+<div class="qa-block">
+    <div class="qa-question">Interview Follow-Up: How does a broker handle replication and leadership election?</div>
+    <div class="qa-answer">Each partition has one Leader replica and multiple Follower replicas. Producers write only to the Leader. Followers blindly pull data from the Leader. The cluster controller maintains an ISR (In-Sync Replicas) list. If the Leader dies, one of the nodes in the ISR is elected as the new Leader. Coordination traditionally used ZooKeeper, but modern systems use consensus protocols like Raft (e.g., KRaft in Kafka) directly within the broker layer.</div>
+</div>
+
+<hr/>
+
+<!-- System 14: Search Engine & Autocomplete -->
+<h3 id="search-autocomplete">14. Search Engine & Autocomplete (Typeahead)</h3>
+<p>When designing a system like Google Autocomplete, the system must return suggestions within milliseconds as the user types. It requires specialized data structures and aggressive caching.</p>
+
+<div class="topic-grid">
+    <div class="topic-card">
+        <h4>Functional Requirements</h4>
+        <ul>
+            <li>Given a prefix, return the top 5-10 popular search queries.</li>
+            <li>Update suggestions dynamically based on trending searches.</li>
+            <li>Spell check and fuzzy matching (optional but good).</li>
+        </ul>
+    </div>
+    <div class="topic-card">
+        <h4>Non-Functional Requirements</h4>
+        <ul>
+            <li><strong>Ultra-Low Latency:</strong> Response time &lt; 50ms.</li>
+            <li><strong>Read-Heavy:</strong> Read-to-write ratio is incredibly high.</li>
+            <li><strong>High Availability:</strong> Core search experience relies on it.</li>
+        </ul>
+    </div>
+</div>
+
+<h4>Capacity Estimation</h4>
+<div class="metric-row">
+    <div class="metric-card">
+        <div class="metric-value">1B</div>
+        <div class="metric-label">Searches / Day</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-value">50k</div>
+        <div class="metric-label">Avg QPS</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-value">5 GB</div>
+        <div class="metric-label">Trie Memory Size</div>
+    </div>
+</div>
+
+<h4>Key Design Decisions</h4>
+<div class="two-col">
+    <div>
+        <h5>1. Trie Data Structure</h5>
+        <p>A Trie (prefix tree) is the optimal structure for finding strings matching a prefix. To make it extremely fast for "Top K" suggestions, each node in the Trie caches the Top K queries that pass through it. Thus, a lookup simply traverses down to the prefix node and instantly returns the cached list without full sub-tree traversal.</p>
+    </div>
+    <div>
+        <h5>2. Offline Pre-computation</h5>
+        <p>We do not update the Trie synchronously on every search query. Instead, raw queries are sent to an analytics pipeline (Kafka -> Hadoop/Spark). An offline MapReduce job calculates query frequencies hourly, builds a new Trie structure, and swaps the old Trie with the new one in memory.</p>
+    </div>
+</div>
+
+<div class="callout-production">
+    <strong>Production Consideration (Storage Limits):</strong> A massive global Trie cannot fit into a single server's RAM. We shard the Trie using <em>Prefix-Based Sharding</em> (e.g., Server 1 handles 'a' to 'm', Server 2 handles 'n' to 'z') or Hash-Based Sharding (which requires scatter-gather but balances load better).
+</div>
+
+<h4>System Flow</h4>
+<ul class="step-flow">
+    <li><strong>Client</strong> types "sys".</li>
+    <li><strong>Load Balancer</strong> routes to the API gateway.</li>
+    <li><strong>Cache (Redis):</strong> API checks Redis for key "sys". If hit, return instantly.</li>
+    <li><strong>Trie Service:</strong> If miss, API queries the Trie cluster. The cluster traverses S -> Y -> S node, retrieves Top K suggestions, caches them in Redis, and returns.</li>
+</ul>
+
+<h4>Scaling Bottlenecks & Solutions</h4>
+<ul>
+    <li><strong>Client Spam:</strong> Typing "system" sends 6 requests (s, sy, sys, syst...). <em>Solution:</em> Implement Debouncing (e.g., wait 50ms before sending API request) and local browser caching.</li>
+    <li><strong>Stale Data:</strong> Offline processing means results are up to an hour old. <em>Solution:</em> Merge offline data with a realtime streaming layer.</li>
+</ul>
+
+<div class="qa-block">
+    <div class="qa-question">Interview Follow-Up: How do you handle trending queries (e.g., a sudden breaking news event)?</div>
+    <div class="qa-answer">Hourly MapReduce is too slow for breaking news. We implement a fast path: a stream processing job (Flink) that maintains a sliding window of the last 10 minutes. If a query's frequency spikes above a threshold, it's injected into a specialized "Trending Queries" Redis cache. The API queries both the main Trie and the Trending cache, merging the results before returning them to the user.</div>
+</div>

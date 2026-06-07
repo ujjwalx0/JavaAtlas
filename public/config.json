@@ -1,0 +1,57 @@
+{
+  "title": "Java Backend Engineering Handbook",
+  "subtitle": "Staff Engineer Edition",
+  "sections": [
+    {
+      "title": "Getting Started",
+      "chapters": [
+        { "id": "ch-overview", "title": "Executive Overview", "icon": "📋", "type": "html" }
+      ]
+    },
+    {
+      "title": "Java Engineering",
+      "chapters": [
+        { "id": "ch-jvm", "title": "JVM Architecture & Internals", "icon": "⚙️", "type": "html" },
+        { "id": "ch-concurrency", "title": "Java Concurrency", "icon": "🔀", "type": "html" },
+        { "id": "ch-spring", "title": "Spring Ecosystem", "icon": "🌱", "type": "html" }
+      ]
+    },
+    {
+      "title": "Data & Messaging",
+      "chapters": [
+        { "id": "ch-database", "title": "Database Engineering", "icon": "🗄️", "type": "html" },
+        { "id": "ch-redis", "title": "Redis", "icon": "🔴", "type": "html" },
+        { "id": "ch-kafka", "title": "Kafka", "icon": "📨", "type": "html" }
+      ]
+    },
+    {
+      "title": "Architecture",
+      "chapters": [
+        { "id": "ch-distributed", "title": "Distributed Systems", "icon": "🌐", "type": "html" },
+        { "id": "ch-microservices", "title": "Microservices", "icon": "🔧", "type": "html" },
+        { "id": "ch-highscale", "title": "High Scale Architecture", "icon": "📈", "type": "html" },
+        { "id": "ch-systemdesign", "title": "System Design", "icon": "🏗️", "type": "html" }
+      ]
+    },
+    {
+      "title": "Production & SRE",
+      "chapters": [
+        { "id": "ch-observability", "title": "Observability", "icon": "📊", "type": "html" },
+        { "id": "ch-production", "title": "Production Engineering", "icon": "🚀", "type": "html" }
+      ]
+    },
+    {
+      "title": "Interview Prep",
+      "chapters": [
+        { "id": "ch-interview", "title": "Interview Preparation", "icon": "🎯", "type": "html" },
+        { "id": "ch-cheatsheet", "title": "Senior Engineer Cheat Sheets", "icon": "📝", "type": "html" }
+      ]
+    },
+    {
+      "title": "Practice",
+      "chapters": [
+        { "id": "ch-dsa", "title": "DSA: Beginner to Advanced", "icon": "🧠", "type": "html" }
+      ]
+    }
+  ]
+}

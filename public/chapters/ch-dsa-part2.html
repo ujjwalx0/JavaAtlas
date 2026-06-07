@@ -1,0 +1,317 @@
+<h3 id="trees-bst">5. Trees &amp; Binary Search Trees (BST)</h3>
+<p>Trees are hierarchical data structures that represent data with parent-child relationships. A <strong>Binary Tree</strong> restricts each node to at most two children. A <strong>Binary Search Tree (BST)</strong> enforces the property that for any node, all values in its left subtree are smaller, and all values in its right subtree are larger.</p>
+
+<div class="topic-grid">
+  <div class="topic-card">
+    <h4>Fundamentals</h4>
+    <p>Trees allow efficient searching, insertion, and deletion. Balanced trees (like AVL, Red-Black) guarantee <code>O(log N)</code> time complexity for these operations.</p>
+  </div>
+  <div class="topic-card">
+    <h4>Internal Working</h4>
+    <p>Nodes contain a value and pointers to left/right children. Tree traversals (DFS/BFS) use the call stack or an explicit queue to visit nodes.</p>
+  </div>
+</div>
+
+<h4>DFS, BFS, and Essential Tree Operations</h4>
+<p>Depth-First Search (DFS) explores as far as possible along each branch before backtracking. Breadth-First Search (BFS) explores level by level.</p>
+
+<div class="code-block">
+  <div class="code-label">TreeTraversals.java</div>
+  <pre><code class="language-java">class TreeNode {
+    int val;
+    TreeNode left, right;
+    TreeNode(int x) { val = x; }
+}
+
+public class TreeOps {
+    // DFS: Inorder (Left, Root, Right) - gives sorted order in BST
+    public void inorder(TreeNode root) {
+        if (root == null) return;
+        inorder(root.left);
+        System.out.print(root.val + " ");
+        inorder(root.right);
+    }
+
+    // BFS: Level Order Traversal
+    public List<List<Integer>> levelOrder(TreeNode root) {
+        List<List<Integer>> res = new ArrayList<>();
+        if (root == null) return res;
+        Queue<TreeNode> q = new LinkedList<>();
+        q.offer(root);
+        
+        while (!q.isEmpty()) {
+            int levelSize = q.size();
+            List<Integer> currentLevel = new ArrayList<>();
+            for (int i = 0; i < levelSize; i++) {
+                TreeNode curr = q.poll();
+                currentLevel.add(curr.val);
+                if (curr.left != null) q.offer(curr.left);
+                if (curr.right != null) q.offer(curr.right);
+            }
+            res.add(currentLevel);
+        }
+        return res;
+    }
+}</code></pre>
+</div>
+
+<h4>Lowest Common Ancestor (LCA)</h4>
+<div class="code-block">
+  <div class="code-label">LCA.java</div>
+  <pre><code class="language-java">// LCA for a general Binary Tree
+public TreeNode lowestCommonAncestor(TreeNode root, TreeNode p, TreeNode q) {
+    if (root == null || root == p || root == q) return root;
+    TreeNode left = lowestCommonAncestor(root.left, p, q);
+    TreeNode right = lowestCommonAncestor(root.right, p, q);
+    if (left != null && right != null) return root;
+    return left != null ? left : right;
+}</code></pre>
+</div>
+
+<h4>Tree Serialization &amp; Segment Trees</h4>
+<p>Serialization converts a tree to a string or array for storage or network transmission. Segment trees are specialized for answering range queries (like sum, min, max) over an array in <code>O(log N)</code> time.</p>
+
+<div class="callout-production">
+  <strong>Production Considerations:</strong>
+  In Java, deep recursion can lead to <code>StackOverflowError</code>. For massive trees, use iterative DFS with an explicit <code>Stack</code> or consider increasing the JVM stack size <code>-Xss</code>. When representing hierarchal data in databases, use nested sets, materialized paths, or adjacency lists.
+</div>
+
+<div class="qa-block">
+  <div class="qa-question">Q: How do you invert a binary tree?</div>
+  <div class="qa-answer">
+    Recursively swap the left and right children of every node. Time complexity is <code>O(N)</code> and space complexity is <code>O(H)</code> where H is the height of the tree.
+    <pre><code class="language-java">public TreeNode invertTree(TreeNode root) {
+    if (root == null) return null;
+    TreeNode temp = root.left;
+    root.left = invertTree(root.right);
+    root.right = invertTree(temp);
+    return root;
+}</code></pre>
+  </div>
+</div>
+
+<h3 id="graphs">6. Graphs</h3>
+<p>Graphs represent pairwise relationships between objects. They are modeled as a set of vertices (nodes) and edges (connections). Edges can be directed or undirected, weighted or unweighted.</p>
+
+<div class="topic-grid">
+  <div class="topic-card">
+    <h4>Representation</h4>
+    <p>Graphs are typically represented using an <strong>Adjacency List</strong> (array of lists, memory <code>O(V + E)</code>) or an <strong>Adjacency Matrix</strong> (2D array, memory <code>O(V^2)</code>). Adjacency lists are preferred for sparse graphs.</p>
+  </div>
+  <div class="topic-card">
+    <h4>Topological Sort</h4>
+    <p>Used for scheduling tasks with dependencies (e.g., build systems). Kahn's algorithm (BFS-based) computes in-degrees and processes nodes with 0 in-degree.</p>
+  </div>
+</div>
+
+<h4>Shortest Path Algorithms: Dijkstra &amp; Bellman-Ford</h4>
+<p><strong>Dijkstra's Algorithm</strong> finds the shortest path from a single source to all other nodes in a graph with non-negative weights. <strong>Bellman-Ford</strong> handles negative weights and can detect negative cycles.</p>
+
+<div class="code-block">
+  <div class="code-label">Dijkstra.java</div>
+  <pre><code class="language-java">public int[] dijkstra(int n, List<List<int[]>> adj, int src) {
+    int[] dist = new int[n];
+    Arrays.fill(dist, Integer.MAX_VALUE);
+    dist[src] = 0;
+    
+    // Min-heap: [distance, node]
+    PriorityQueue<int[]> pq = new PriorityQueue<>((a, b) -> Integer.compare(a[0], b[0]));
+    pq.offer(new int[]{0, src});
+    
+    while (!pq.isEmpty()) {
+        int[] curr = pq.poll();
+        int d = curr[0], u = curr[1];
+        
+        if (d > dist[u]) continue; // Optimization: skip stale pairs
+        
+        for (int[] edge : adj.get(u)) {
+            int v = edge[0], weight = edge[1];
+            if (dist[u] + weight < dist[v]) {
+                dist[v] = dist[u] + weight;
+                pq.offer(new int[]{dist[v], v});
+            }
+        }
+    }
+    return dist;
+}</code></pre>
+</div>
+
+<h4>Union-Find (Disjoint Set)</h4>
+<p>Efficient for finding connected components or detecting cycles in an undirected graph. It relies on two key optimizations: Path Compression and Union by Rank.</p>
+
+<div class="code-block">
+  <div class="code-label">UnionFind.java</div>
+  <pre><code class="language-java">class UnionFind {
+    private int[] parent;
+    private int[] rank;
+
+    public UnionFind(int n) {
+        parent = new int[n];
+        rank = new int[n];
+        for (int i = 0; i < n; i++) parent[i] = i;
+    }
+
+    public int find(int i) {
+        if (parent[i] == i) return i;
+        return parent[i] = find(parent[i]); // Path compression
+    }
+
+    public void union(int i, int j) {
+        int rootI = find(i);
+        int rootJ = find(j);
+        if (rootI != rootJ) {
+            if (rank[rootI] < rank[rootJ]) {
+                parent[rootI] = rootJ;
+            } else if (rank[rootI] > rank[rootJ]) {
+                parent[rootJ] = rootI;
+            } else {
+                parent[rootJ] = rootI;
+                rank[rootI]++;
+            }
+        }
+    }
+}</code></pre>
+</div>
+
+<div class="qa-block">
+  <div class="qa-question">Q: When would you use BFS instead of DFS?</div>
+  <div class="qa-answer">
+    Use BFS when finding the shortest path in an unweighted graph or searching close to the start node. DFS is better for exploring all paths, cycle detection, topological sorting, or when the target is far from the source.
+  </div>
+</div>
+
+<h3 id="tries">7. Tries (Prefix Trees)</h3>
+<p>A Trie is a tree-like data structure used to store a dynamic set of strings. Tries excel at prefix matching, making them ideal for autocomplete systems and spell checkers.</p>
+
+<div class="code-block">
+  <div class="code-label">Trie.java</div>
+  <pre><code class="language-java">class TrieNode {
+    TrieNode[] children = new TrieNode[26];
+    boolean isEndOfWord = false;
+}
+
+public class Trie {
+    private TrieNode root;
+
+    public Trie() {
+        root = new TrieNode();
+    }
+
+    public void insert(String word) {
+        TrieNode curr = root;
+        for (char c : word.toCharArray()) {
+            int index = c - 'a';
+            if (curr.children[index] == null) {
+                curr.children[index] = new TrieNode();
+            }
+            curr = curr.children[index];
+        }
+        curr.isEndOfWord = true;
+    }
+
+    public boolean search(String word) {
+        TrieNode node = getNode(word);
+        return node != null && node.isEndOfWord;
+    }
+
+    public boolean startsWith(String prefix) {
+        return getNode(prefix) != null;
+    }
+
+    private TrieNode getNode(String str) {
+        TrieNode curr = root;
+        for (char c : str.toCharArray()) {
+            if (curr.children[c - 'a'] == null) return null;
+            curr = curr.children[c - 'a'];
+        }
+        return curr;
+    }
+}</code></pre>
+</div>
+
+<div class="callout-insight">
+  <strong>System Design Context:</strong>
+  In a real-world Auto-Complete system (like Google Search), a single Trie won't fit in memory. It's partitioned across servers based on prefix. Caching popular prefixes (e.g., via Redis) drastically reduces latency.
+</div>
+
+<h3 id="heaps">8. Priority Queue / Heaps</h3>
+<p>A Heap is a specialized tree-based data structure that satisfies the heap property: in a Max-Heap, the parent is greater than or equal to its children; in a Min-Heap, it's smaller. Java's <code>PriorityQueue</code> implements a Min-Heap by default.</p>
+
+<div class="topic-grid">
+  <div class="topic-card">
+    <h4>Top K Elements</h4>
+    <p>To find the Top K largest elements in a stream or array, maintain a Min-Heap of size K. Iterate through the elements; if an element is larger than the root, pop the root and insert the new element. <code>O(N log K)</code>.</p>
+  </div>
+  <div class="topic-card">
+    <h4>Merge K Sorted Lists</h4>
+    <p>Push the head of each list into a Min-Heap. Extract the minimum, append it to the result, and push the next element from the extracted node's list. <code>O(N log K)</code> where N is total nodes.</p>
+  </div>
+</div>
+
+<h4>Median in a Data Stream</h4>
+<p>Maintaining the median of a stream requires two heaps: a Max-Heap for the lower half of numbers, and a Min-Heap for the upper half. We balance them so their sizes differ by at most 1.</p>
+
+<div class="code-block">
+  <div class="code-label">MedianFinder.java</div>
+  <pre><code class="language-java">class MedianFinder {
+    private PriorityQueue<Integer> lowerHalf; // Max-Heap
+    private PriorityQueue<Integer> upperHalf; // Min-Heap
+
+    public MedianFinder() {
+        lowerHalf = new PriorityQueue<>(Collections.reverseOrder());
+        upperHalf = new PriorityQueue<>();
+    }
+
+    public void addNum(int num) {
+        lowerHalf.offer(num);
+        upperHalf.offer(lowerHalf.poll());
+        
+        if (lowerHalf.size() < upperHalf.size()) {
+            lowerHalf.offer(upperHalf.poll());
+        }
+    }
+
+    public double findMedian() {
+        if (lowerHalf.size() > upperHalf.size()) return lowerHalf.peek();
+        return (lowerHalf.peek() + upperHalf.peek()) / 2.0;
+    }
+}</code></pre>
+</div>
+
+<table class="comparison-table">
+  <thead>
+    <tr>
+      <th>Operation</th>
+      <th>Min/Max Heap</th>
+      <th>Balanced BST</th>
+      <th>Unsorted Array</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Insert</td>
+      <td>O(log N)</td>
+      <td>O(log N)</td>
+      <td>O(1)</td>
+    </tr>
+    <tr>
+      <td>Get Min/Max</td>
+      <td>O(1)</td>
+      <td>O(log N)</td>
+      <td>O(N)</td>
+    </tr>
+    <tr>
+      <td>Extract Min/Max</td>
+      <td>O(log N)</td>
+      <td>O(log N)</td>
+      <td>O(N)</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="qa-block">
+  <div class="qa-question">Q: Can we implement a Heap using an Array?</div>
+  <div class="qa-answer">
+    Yes, heaps are typically implemented as arrays. For a node at index <code>i</code>, its left child is at <code>2i + 1</code>, right child at <code>2i + 2</code>, and parent at <code>(i - 1) / 2</code>. This avoids pointer overhead and provides excellent cache locality.
+  </div>
+</div>

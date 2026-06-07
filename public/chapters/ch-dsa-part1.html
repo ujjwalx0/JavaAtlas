@@ -1,0 +1,295 @@
+<h3>1. Complexity Analysis: Big-O & Amortized Constraints</h3>
+<p>At the staff level, understanding algorithmic complexity goes beyond simply counting nested loops. It requires analyzing memory access patterns, CPU cache locality, and the amortized costs of operations under load. We use Big-O to describe the asymptotic upper bound of an algorithm, but production engineering often requires reasoning about Big-&Omega; (lower bound) and Big-&Theta; (tight bound) to guarantee tail-latency SLAs.</p>
+
+<h4>Amortized Analysis</h4>
+<p>Amortized analysis averages the time required to perform a sequence of data structure operations over all the operations performed. While a single operation might be expensive, the average cost over a sequence remains small.</p>
+
+<div class="callout-insight">
+    <strong>Accounting Method vs. Aggregate Method</strong><br/>
+    In the <em>Accounting Method</em>, we overcharge early, cheap operations (like adding to a non-full array) to "pay" for later, expensive operations (like copying the array during a resize). In the <em>Aggregate Method</em>, we simply compute the total cost of <em>n</em> operations and divide by <em>n</em>.
+</div>
+
+<div class="code-block">
+<div class="code-label">AmortizedArrayList.java</div>
+<pre><code class="language-java">public class AmortizedArrayList&lt;T&gt; {
+    private Object[] elements;
+    private int size = 0;
+
+    public AmortizedArrayList(int initialCapacity) {
+        this.elements = new Object[initialCapacity];
+    }
+
+    public void add(T element) {
+        if (size == elements.length) {
+            // Expensive operation: O(N)
+            resize(); 
+        }
+        // Cheap operation: O(1)
+        elements[size++] = element;
+    }
+
+    private void resize() {
+        // Growth factor of 1.5x (typical in Java's ArrayList) or 2x
+        int newCapacity = elements.length * 2;
+        Object[] newElements = new Object[newCapacity];
+        System.arraycopy(elements, 0, newElements, 0, size);
+        elements = newElements;
+    }
+}
+</code></pre>
+</div>
+
+<div class="qa-block">
+    <div class="qa-question">Interview Q: Why does Java's ArrayList use a growth factor of 1.5x instead of 2x?</div>
+    <div class="qa-answer">A growth factor of 2x guarantees amortized O(1) insertions but prevents memory reuse. If you start with capacity C, resizing creates 2C, then 4C, then 8C. The old memory (C + 2C = 3C) is strictly less than the new requirement (4C), meaning the memory allocator can never reuse the previously freed contiguous blocks. A factor of 1.5x allows the sequence (C, 1.5C, 2.25C, 3.375C) where the sum of previous allocations eventually exceeds the new allocation size, increasing the likelihood of reusing CPU cache-friendly contiguous memory blocks in certain allocators.</div>
+</div>
+
+<h3>2. Arrays & Strings: Core Patterns</h3>
+<p>Arrays and Strings are stored in contiguous memory. This contiguous nature makes them incredibly fast for random access and highly cache-friendly due to CPU prefetching. The following patterns are fundamental to solving array problems efficiently.</p>
+
+<h4>Two Pointers Pattern</h4>
+<p>The Two Pointers technique involves using two integer variables to traverse an array, usually from opposite ends or at different speeds. It is particularly effective for sorted arrays or when searching for pairs/subarrays.</p>
+
+<div class="code-block">
+<div class="code-label">TwoSumSorted.java</div>
+<pre><code class="language-java">public int[] twoSumSorted(int[] numbers, int target) {
+    int left = 0;
+    int right = numbers.length - 1;
+    
+    while (left &lt; right) {
+        int sum = numbers[left] + numbers[right];
+        if (sum == target) {
+            return new int[]{left + 1, right + 1}; // 1-indexed response
+        } else if (sum &lt; target) {
+            left++; // Need a larger sum, move left pointer right
+        } else {
+            right--; // Need a smaller sum, move right pointer left
+        }
+    }
+    return new int[]{-1, -1};
+}
+</code></pre>
+</div>
+
+<h4>Sliding Window Pattern</h4>
+<p>Used to perform operations over a specific window size in an array or string. The window dynamically expands and contracts based on constraints. This pattern reduces O(N&sup2;) nested loops to O(N) by maintaining a running state.</p>
+
+<div class="diagram-container">
+    <svg viewBox="0 0 800 200" width="100%" height="200" xmlns="http://www.w3.org/2000/svg">
+        <rect width="100%" height="100%" fill="#1a1a2e"/>
+        <!-- Array Cells -->
+        <g transform="translate(50, 80)">
+            <rect x="0" y="0" width="60" height="60" fill="#2a2a4e" stroke="#4a4a8e" stroke-width="2"/>
+            <text x="30" y="35" fill="white" font-family="monospace" font-size="20" text-anchor="middle">a</text>
+            
+            <rect x="60" y="0" width="60" height="60" fill="#2a2a4e" stroke="#4a4a8e" stroke-width="2"/>
+            <text x="90" y="35" fill="white" font-family="monospace" font-size="20" text-anchor="middle">b</text>
+            
+            <rect x="120" y="0" width="60" height="60" fill="#3a3a6e" stroke="#6a6aae" stroke-width="3"/>
+            <text x="150" y="35" fill="#00ffcc" font-family="monospace" font-size="20" text-anchor="middle">c</text>
+            
+            <rect x="180" y="0" width="60" height="60" fill="#3a3a6e" stroke="#6a6aae" stroke-width="3"/>
+            <text x="210" y="35" fill="#00ffcc" font-family="monospace" font-size="20" text-anchor="middle">a</text>
+            
+            <rect x="240" y="0" width="60" height="60" fill="#3a3a6e" stroke="#6a6aae" stroke-width="3"/>
+            <text x="270" y="35" fill="#00ffcc" font-family="monospace" font-size="20" text-anchor="middle">b</text>
+            
+            <rect x="300" y="0" width="60" height="60" fill="#2a2a4e" stroke="#4a4a8e" stroke-width="2"/>
+            <text x="330" y="35" fill="white" font-family="monospace" font-size="20" text-anchor="middle">c</text>
+            
+            <rect x="360" y="0" width="60" height="60" fill="#2a2a4e" stroke="#4a4a8e" stroke-width="2"/>
+            <text x="390" y="35" fill="white" font-family="monospace" font-size="20" text-anchor="middle">b</text>
+            
+            <rect x="420" y="0" width="60" height="60" fill="#2a2a4e" stroke="#4a4a8e" stroke-width="2"/>
+            <text x="450" y="35" fill="white" font-family="monospace" font-size="20" text-anchor="middle">b</text>
+        </g>
+        
+        <!-- Pointers -->
+        <g transform="translate(50, 80)">
+            <!-- Left Pointer -->
+            <path d="M 150 75 L 140 90 L 160 90 Z" fill="#ff4d4d"/>
+            <text x="150" y="110" fill="#ff4d4d" font-family="sans-serif" font-size="14" text-anchor="middle">left</text>
+            
+            <!-- Right Pointer -->
+            <path d="M 270 75 L 260 90 L 280 90 Z" fill="#00ffcc"/>
+            <text x="270" y="110" fill="#00ffcc" font-family="sans-serif" font-size="14" text-anchor="middle">right</text>
+            
+            <!-- Window Highlight bracket -->
+            <path d="M 120 -10 L 120 -20 L 300 -20 L 300 -10" fill="none" stroke="#00ffcc" stroke-width="2"/>
+            <text x="210" y="-30" fill="#00ffcc" font-family="sans-serif" font-size="16" text-anchor="middle">Active Window</text>
+        </g>
+    </svg>
+</div>
+
+<div class="code-block">
+<div class="code-label">LongestSubstring.java</div>
+<pre><code class="language-java">public int lengthOfLongestSubstring(String s) {
+    int n = s.length(), ans = 0;
+    // Maps character to its latest index
+    Map&lt;Character, Integer&gt; map = new HashMap&lt;&gt;(); 
+    
+    for (int right = 0, left = 0; right &lt; n; right++) {
+        char c = s.charAt(right);
+        if (map.containsKey(c)) {
+            // Contract window: jump left pointer past the duplicate
+            left = Math.max(map.get(c), left);
+        }
+        ans = Math.max(ans, right - left + 1);
+        map.put(c, right + 1); // Store index + 1 to easily jump left pointer
+    }
+    return ans;
+}
+</code></pre>
+</div>
+
+<h4>Prefix Sum Pattern</h4>
+<p>Prefix sums precompute cumulative arrays to answer range-sum queries in O(1) time. When combined with HashMaps, it becomes a powerful tool to find subarrays matching a specific constraint (like a target sum).</p>
+
+<div class="callout-tip">
+    <strong>Production Use Case:</strong> Prefix sums are widely used in metric aggregation systems (like Prometheus or Datadog) to calculate requests-per-second over arbitrary time windows efficiently.
+</div>
+
+<div class="code-block">
+<div class="code-label">SubarraySumEqualsK.java</div>
+<pre><code class="language-java">public int subarraySum(int[] nums, int k) {
+    int count = 0, currentSum = 0;
+    // Map to store frequency of prefix sums
+    HashMap&lt;Integer, Integer&gt; prefixSums = new HashMap&lt;&gt;();
+    prefixSums.put(0, 1); // Base case: prefix sum of 0 occurs once
+    
+    for (int num : nums) {
+        currentSum += num;
+        // If (currentSum - k) exists, a subarray ending here sums to k
+        if (prefixSums.containsKey(currentSum - k)) {
+            count += prefixSums.get(currentSum - k);
+        }
+        prefixSums.put(currentSum, prefixSums.getOrDefault(currentSum, 0) + 1);
+    }
+    return count;
+}
+</code></pre>
+</div>
+
+<h4>Boyer-Moore Majority Vote Algorithm</h4>
+<p>A streaming algorithm to find the majority element (appears &gt; &lfloor;N/2&rfloor; times) in O(N) time and O(1) space. It works by maintaining a candidate and a counter. The intuition is that the majority element will cancel out all other elements combined.</p>
+
+<h3>3. Linked Lists: Pointer Manipulation</h3>
+<p>Linked Lists trade contiguous memory for O(1) insertions and deletions at known nodes. However, they suffer from poor cache locality, resulting in <em>pointer chasing</em> which causes frequent CPU cache misses. Modern high-performance backends avoid linked lists in hot paths for this reason.</p>
+
+<h4>Fast/Slow Pointers (Cycle Detection)</h4>
+<p>Floyd's Tortoise and Hare algorithm uses two pointers moving at different speeds (usually 1x and 2x). If there is a cycle, the fast pointer will eventually wrap around and "lap" the slow pointer.</p>
+
+<div class="code-block">
+<div class="code-label">LinkedListCycle.java</div>
+<pre><code class="language-java">public boolean hasCycle(ListNode head) {
+    if (head == null || head.next == null) return false;
+    
+    ListNode slow = head;
+    ListNode fast = head.next;
+    
+    while (slow != fast) {
+        if (fast == null || fast.next == null) {
+            return false; // Fast reached the end
+        }
+        slow = slow.next;       // Move 1 step
+        fast = fast.next.next;  // Move 2 steps
+    }
+    return true; // Met inside the cycle
+}
+</code></pre>
+</div>
+
+<h4>Reversal Techniques</h4>
+<p>Reversing a linked list involves manipulating three pointers: <code>prev</code>, <code>curr</code>, and <code>nextTemp</code>. In advanced problems (like reversing in K-groups), you modularize the logic to reverse sub-segments.</p>
+
+<div class="qa-block">
+    <div class="qa-question">Interview Q: Compare iterative vs. recursive Linked List reversal in a production environment.</div>
+    <div class="qa-answer">Iterative is strictly preferred in production. The iterative approach operates in O(1) space. The recursive approach operates in O(N) space due to the call stack. Given Java's default thread stack size (usually 1MB), recursively reversing a linked list of ~30,000 nodes will throw a <code>StackOverflowError</code>, causing a potential service crash. Never use unbounded recursion in backend engineering.</div>
+</div>
+
+<h3>4. Stacks & Queues</h3>
+<p>Stacks (LIFO) and Queues (FIFO) represent fundamental state tracking mechanisms. While standard implementations (like <code>ArrayDeque</code>) are trivial, advanced variations solve complex optimization problems.</p>
+
+<h4>Monotonic Stack</h4>
+<p>A monotonic stack is simply a stack whose elements are always sorted (strictly increasing or decreasing). It is the canonical pattern for "Next Greater Element" problems. When an incoming element breaks the monotonic property, you pop elements from the stack until the property is restored, resolving the condition for those popped elements.</p>
+
+<div class="code-block">
+<div class="code-label">NextGreaterElement.java</div>
+<pre><code class="language-java">public int[] nextGreaterElements(int[] nums) {
+    int n = nums.length;
+    int[] result = new int[n];
+    Arrays.fill(result, -1);
+    
+    // Stack stores indices, not values, to update the result array
+    Stack&lt;Integer&gt; stack = new Stack&lt;&gt;();
+    
+    // Process array twice to simulate circular behavior
+    for (int i = 0; i &lt; n * 2; i++) {
+        int index = i % n;
+        // While stack is not empty and current element is greater than the element at stack top
+        while (!stack.isEmpty() &amp;&amp; nums[stack.peek()] &lt; nums[index]) {
+            result[stack.pop()] = nums[index];
+        }
+        if (i &lt; n) {
+            stack.push(index); // Only push during the first pass
+        }
+    }
+    return result;
+}
+</code></pre>
+</div>
+
+<h4>Queue Using Stacks</h4>
+<p>Implementing a Queue using two Stacks is a classic design problem to test understanding of amortized complexity. We maintain an <code>inStack</code> and an <code>outStack</code>. We push everything to <code>inStack</code>. When a pop/peek is requested, if <code>outStack</code> is empty, we transfer everything from <code>inStack</code> to <code>outStack</code>. This transfer is O(N), but because each element is moved exactly once, the amortized cost per pop is O(1).</p>
+
+<h4>Circular Queue (Ring Buffer)</h4>
+<p>A circular queue implements a queue using a fixed-size array and two pointers (head and tail) that wrap around using modulo arithmetic. This eliminates the need to shift elements after a dequeue.</p>
+
+<div class="callout-production">
+    <strong>Production Architecture: The LMAX Disruptor</strong><br/>
+    The concept of a Circular Queue is the foundation of high-frequency trading frameworks like the LMAX Disruptor. A standard lock-based queue suffers from thread contention on the head/tail nodes. A Ring Buffer can be optimized to be lock-free using mechanical sympathy (cache-line padding to prevent false sharing and atomic CAS operations), achieving millions of messages per second in Java.
+</div>
+
+<div class="code-block">
+<div class="code-label">MyCircularQueue.java</div>
+<pre><code class="language-java">class MyCircularQueue {
+    private int[] data;
+    private int head;
+    private int tail;
+    private int size;
+    private int capacity;
+
+    public MyCircularQueue(int k) {
+        capacity = k;
+        data = new int[k];
+        head = -1;
+        tail = -1;
+        size = 0;
+    }
+    
+    public boolean enQueue(int value) {
+        if (isFull()) return false;
+        if (isEmpty()) head = 0;
+        tail = (tail + 1) % capacity;
+        data[tail] = value;
+        size++;
+        return true;
+    }
+    
+    public boolean deQueue() {
+        if (isEmpty()) return false;
+        if (head == tail) {
+            head = -1;
+            tail = -1;
+        } else {
+            head = (head + 1) % capacity;
+        }
+        size--;
+        return true;
+    }
+    
+    public boolean isEmpty() { return size == 0; }
+    public boolean isFull() { return size == capacity; }
+}
+</code></pre>
+</div>

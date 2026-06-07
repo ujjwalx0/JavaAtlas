@@ -1,0 +1,1807 @@
+
+<section id="ch-spring">
+
+  <div class="chapter-header">
+    <div class="chapter-meta"><span class="badge">Chapter 4</span><span class="tag">Spring Ecosystem</span><span class="tag">Expert Level</span></div>
+    <h2>Spring Ecosystem: From IoC Container to Cloud-Native Microservices</h2>
+    <p class="chapter-intro">The Spring Framework is the backbone of enterprise Java development. From its revolutionary Inversion of Control container to the cloud-native microservices capabilities of Spring Cloud, mastering Spring at a production level is non-negotiable for senior engineers. This chapter dissects every layer — internals, lifecycle hooks, transactional semantics, security architecture, and distributed system patterns — with the depth expected at FAANG and top-tier product companies.</p>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- SECTION 1: Spring Core — IoC Container                       -->
+  <!-- ============================================================ -->
+  <h3>1. Spring Core: IoC Container &amp; ApplicationContext</h3>
+
+  <p>The Inversion of Control (IoC) principle inverts the traditional control flow: instead of application code instantiating its dependencies, a <strong>container</strong> manages object creation, configuration, and assembly. Spring's IoC container is the heart of the entire framework. Understanding its two primary abstractions — <code>BeanFactory</code> and <code>ApplicationContext</code> — is foundational.</p>
+
+  <h4>BeanFactory vs ApplicationContext</h4>
+
+  <div class="two-col">
+    <div>
+      <p><strong>BeanFactory</strong> is the root interface of the Spring IoC container, defined in <code>org.springframework.beans.factory</code>. It provides the fundamental bean instantiation mechanism but defers initialization to first access (<em>lazy initialization</em> by default). It lacks enterprise features: no event publication, no AOP integration, no message source resolution.</p>
+      <p><strong>ApplicationContext</strong> extends <code>BeanFactory</code> and adds enterprise-grade services: message internationalization (<code>MessageSource</code>), event publication (<code>ApplicationEventPublisher</code>), resource loading (<code>ResourceLoader</code>), AOP integration, and — critically — <em>eager singleton initialization</em> at startup.</p>
+    </div>
+    <div>
+      <table class="comparison-table">
+        <thead><tr><th>Feature</th><th>BeanFactory</th><th>ApplicationContext</th></tr></thead>
+        <tbody>
+          <tr><td>Bean instantiation</td><td>Lazy (on demand)</td><td>Eager (at startup)</td></tr>
+          <tr><td>AOP support</td><td>Manual</td><td>Built-in</td></tr>
+          <tr><td>Event system</td><td>❌</td><td>✅ ApplicationEvent</td></tr>
+          <tr><td>i18n / MessageSource</td><td>❌</td><td>✅</td></tr>
+          <tr><td>Environment abstraction</td><td>❌</td><td>✅ profiles, properties</td></tr>
+          <tr><td>BeanPostProcessor auto</td><td>Manual register</td><td>Auto-detected</td></tr>
+          <tr><td>Use case</td><td>Resource-constrained</td><td>All enterprise apps</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="callout-insight">
+    <strong>Interview Insight:</strong> BeanFactory uses <code>DefaultListableBeanFactory</code> as its primary implementation. ApplicationContext implementations like <code>AnnotationConfigApplicationContext</code>, <code>ClassPathXmlApplicationContext</code>, and <code>GenericWebApplicationContext</code> all delegate to an internal <code>DefaultListableBeanFactory</code>. Knowing this parent-delegation pattern demonstrates real internals depth.
+  </div>
+
+  <!-- IoC Container Architecture SVG -->
+  <div class="diagram-container">
+    <h4>Spring IoC Container Architecture</h4>
+    <svg viewBox="0 0 920 560" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:920px;">
+      <defs>
+        <marker id="arrow-ioc" markerWidth="10" markerHeight="7" refX="10" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#7c83fd"/>
+        </marker>
+        <marker id="arrow-ioc-gray" markerWidth="10" markerHeight="7" refX="10" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#a0a0c0"/>
+        </marker>
+        <linearGradient id="grad-container" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" style="stop-color:#1a1a3e;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#0d0d24;stop-opacity:1"/>
+        </linearGradient>
+        <linearGradient id="grad-box" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" style="stop-color:#252545;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#1c1c38;stop-opacity:1"/>
+        </linearGradient>
+        <linearGradient id="grad-blue" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" style="stop-color:#7c83fd;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#5c63dd;stop-opacity:1"/>
+        </linearGradient>
+        <linearGradient id="grad-green" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" style="stop-color:#43e97b;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#38b463;stop-opacity:1"/>
+        </linearGradient>
+        <linearGradient id="grad-orange" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" style="stop-color:#fa8231;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#e06318;stop-opacity:1"/>
+        </linearGradient>
+      </defs>
+      <rect width="920" height="560" fill="url(#grad-container)" rx="12"/>
+      <text x="460" y="32" text-anchor="middle" fill="#e0e0ff" font-size="15" font-weight="bold" font-family="sans-serif">Spring IoC Container — Internal Architecture</text>
+
+      <!-- Configuration Sources -->
+      <rect x="30" y="55" width="140" height="50" rx="8" fill="url(#grad-box)" stroke="#7c83fd" stroke-width="1.5"/>
+      <text x="100" y="76" text-anchor="middle" fill="#c0c0ff" font-size="11" font-family="sans-serif">@Configuration</text>
+      <text x="100" y="94" text-anchor="middle" fill="#c0c0ff" font-size="11" font-family="sans-serif">@Component Scan</text>
+
+      <rect x="30" y="120" width="140" height="50" rx="8" fill="url(#grad-box)" stroke="#7c83fd" stroke-width="1.5"/>
+      <text x="100" y="141" text-anchor="middle" fill="#c0c0ff" font-size="11" font-family="sans-serif">XML / Properties</text>
+      <text x="100" y="159" text-anchor="middle" fill="#c0c0ff" font-size="11" font-family="sans-serif">application.yml</text>
+
+      <rect x="30" y="185" width="140" height="50" rx="8" fill="url(#grad-box)" stroke="#7c83fd" stroke-width="1.5"/>
+      <text x="100" y="206" text-anchor="middle" fill="#c0c0ff" font-size="11" font-family="sans-serif">@Bean Factory</text>
+      <text x="100" y="224" text-anchor="middle" fill="#c0c0ff" font-size="11" font-family="sans-serif">Methods</text>
+
+      <!-- Arrow: Config sources → BeanDefinitionRegistry -->
+      <line x1="170" y1="80" x2="250" y2="130" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arrow-ioc)"/>
+      <line x1="170" y1="145" x2="250" y2="145" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arrow-ioc)"/>
+      <line x1="170" y1="210" x2="250" y2="165" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arrow-ioc)"/>
+
+      <!-- BeanDefinitionRegistry -->
+      <rect x="250" y="100" width="160" height="80" rx="10" fill="url(#grad-blue)" stroke="#9c9fff" stroke-width="2"/>
+      <text x="330" y="128" text-anchor="middle" fill="#fff" font-size="12" font-weight="bold" font-family="sans-serif">BeanDefinition</text>
+      <text x="330" y="148" text-anchor="middle" fill="#fff" font-size="12" font-weight="bold" font-family="sans-serif">Registry</text>
+      <text x="330" y="168" text-anchor="middle" fill="#dde" font-size="10" font-family="sans-serif">class, scope, args, props</text>
+
+      <!-- BeanFactory Post Processors -->
+      <rect x="250" y="210" width="160" height="70" rx="8" fill="url(#grad-box)" stroke="#fa8231" stroke-width="1.5"/>
+      <text x="330" y="236" text-anchor="middle" fill="#fa8231" font-size="11" font-weight="bold" font-family="sans-serif">BeanFactoryPost</text>
+      <text x="330" y="254" text-anchor="middle" fill="#fa8231" font-size="11" font-weight="bold" font-family="sans-serif">Processors</text>
+      <text x="330" y="270" text-anchor="middle" fill="#c0a080" font-size="10" font-family="sans-serif">PropertySource, @Value</text>
+
+      <line x1="330" y1="180" x2="330" y2="210" stroke="#fa8231" stroke-width="1.5" marker-end="url(#arrow-ioc)"/>
+
+      <!-- Arrow: BeanDefinitionRegistry → DefaultListableBeanFactory -->
+      <line x1="410" y1="140" x2="480" y2="180" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arrow-ioc)"/>
+      <line x1="410" y1="245" x2="480" y2="210" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arrow-ioc)"/>
+
+      <!-- DefaultListableBeanFactory - main container -->
+      <rect x="480" y="80" width="200" height="280" rx="12" fill="#17173a" stroke="#7c83fd" stroke-width="2.5"/>
+      <text x="580" y="108" text-anchor="middle" fill="#7c83fd" font-size="13" font-weight="bold" font-family="sans-serif">DefaultListable</text>
+      <text x="580" y="126" text-anchor="middle" fill="#7c83fd" font-size="13" font-weight="bold" font-family="sans-serif">BeanFactory</text>
+      <line x1="490" y1="138" x2="670" y2="138" stroke="#3a3a6a" stroke-width="1"/>
+      <text x="580" y="160" text-anchor="middle" fill="#a0a0d0" font-size="11" font-family="sans-serif">BeanDefinition Map</text>
+      <text x="580" y="180" text-anchor="middle" fill="#a0a0d0" font-size="11" font-family="sans-serif">Singleton Registry</text>
+      <text x="580" y="200" text-anchor="middle" fill="#a0a0d0" font-size="11" font-family="sans-serif">Type→Bean Index</text>
+      <text x="580" y="220" text-anchor="middle" fill="#a0a0d0" font-size="11" font-family="sans-serif">3-level Singletons Cache</text>
+      <line x1="490" y1="232" x2="670" y2="232" stroke="#3a3a6a" stroke-width="1"/>
+      <text x="580" y="254" text-anchor="middle" fill="#c0c0ff" font-size="10" font-family="sans-serif">getBean(name)</text>
+      <text x="580" y="272" text-anchor="middle" fill="#c0c0ff" font-size="10" font-family="sans-serif">getBean(type)</text>
+      <text x="580" y="290" text-anchor="middle" fill="#c0c0ff" font-size="10" font-family="sans-serif">containsBean()</text>
+      <text x="580" y="308" text-anchor="middle" fill="#c0c0ff" font-size="10" font-family="sans-serif">isSingleton() / isPrototype()</text>
+      <text x="580" y="326" text-anchor="middle" fill="#c0c0ff" font-size="10" font-family="sans-serif">registerBeanDefinition()</text>
+      <text x="580" y="344" text-anchor="middle" fill="#c0c0ff" font-size="10" font-family="sans-serif">preInstantiateSingletons()</text>
+
+      <!-- Arrow: BeanFactory → BeanPostProcessors -->
+      <line x1="680" y1="180" x2="740" y2="160" stroke="#43e97b" stroke-width="1.5" marker-end="url(#arrow-ioc)"/>
+
+      <!-- BeanPostProcessors box -->
+      <rect x="740" y="90" width="155" height="140" rx="8" fill="url(#grad-box)" stroke="#43e97b" stroke-width="1.5"/>
+      <text x="817" y="115" text-anchor="middle" fill="#43e97b" font-size="11" font-weight="bold" font-family="sans-serif">BeanPost</text>
+      <text x="817" y="131" text-anchor="middle" fill="#43e97b" font-size="11" font-weight="bold" font-family="sans-serif">Processors</text>
+      <line x1="750" y1="142" x2="885" y2="142" stroke="#2a4a2a" stroke-width="1"/>
+      <text x="817" y="160" text-anchor="middle" fill="#a0c0a0" font-size="10" font-family="sans-serif">AutowiredAnnotation</text>
+      <text x="817" y="176" text-anchor="middle" fill="#a0c0a0" font-size="10" font-family="sans-serif">CommonAnnotation</text>
+      <text x="817" y="192" text-anchor="middle" fill="#a0c0a0" font-size="10" font-family="sans-serif">AopProxy Creator</text>
+      <text x="817" y="208" text-anchor="middle" fill="#a0c0a0" font-size="10" font-family="sans-serif">@PostConstruct/</text>
+      <text x="817" y="222" text-anchor="middle" fill="#a0c0a0" font-size="10" font-family="sans-serif">@PreDestroy</text>
+
+      <!-- Scope container -->
+      <rect x="480" y="380" width="200" height="100" rx="8" fill="url(#grad-box)" stroke="#aa80ff" stroke-width="1.5"/>
+      <text x="580" y="402" text-anchor="middle" fill="#aa80ff" font-size="12" font-weight="bold" font-family="sans-serif">Scope Registry</text>
+      <line x1="490" y1="410" x2="670" y2="410" stroke="#2a2a4a" stroke-width="1"/>
+      <text x="540" y="430" text-anchor="middle" fill="#c0a0ff" font-size="10" font-family="sans-serif">singleton</text>
+      <text x="580" y="430" text-anchor="middle" fill="#c0a0ff" font-size="10" font-family="sans-serif">prototype</text>
+      <text x="630" y="430" text-anchor="middle" fill="#c0a0ff" font-size="10" font-family="sans-serif">request</text>
+      <text x="540" y="452" text-anchor="middle" fill="#c0a0ff" font-size="10" font-family="sans-serif">session</text>
+      <text x="610" y="452" text-anchor="middle" fill="#c0a0ff" font-size="10" font-family="sans-serif">application</text>
+      <text x="580" y="470" text-anchor="middle" fill="#c0a0ff" font-size="10" font-family="sans-serif">websocket</text>
+
+      <line x1="580" y1="360" x2="580" y2="380" stroke="#aa80ff" stroke-width="1.5" marker-end="url(#arrow-ioc)"/>
+
+      <!-- Output beans -->
+      <rect x="740" y="280" width="155" height="100" rx="8" fill="url(#grad-orange)" stroke="#fa8231" stroke-width="0"/>
+      <text x="817" y="306" text-anchor="middle" fill="#fff" font-size="12" font-weight="bold" font-family="sans-serif">Managed Beans</text>
+      <text x="817" y="326" text-anchor="middle" fill="#ffe0c0" font-size="10" font-family="sans-serif">Fully configured</text>
+      <text x="817" y="344" text-anchor="middle" fill="#ffe0c0" font-size="10" font-family="sans-serif">AOP-proxied</text>
+      <text x="817" y="362" text-anchor="middle" fill="#ffe0c0" font-size="10" font-family="sans-serif">Lifecycle-managed</text>
+      <text x="817" y="378" text-anchor="middle" fill="#ffe0c0" font-size="10" font-family="sans-serif">Dependency-injected</text>
+
+      <line x1="817" y1="230" x2="817" y2="280" stroke="#fa8231" stroke-width="1.5" marker-end="url(#arrow-ioc)"/>
+      <line x1="680" y1="310" x2="740" y2="310" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arrow-ioc)"/>
+
+      <!-- ApplicationContext wrapper label -->
+      <rect x="20" y="50" width="880" height="440" rx="16" fill="none" stroke="#3a3a7a" stroke-width="2" stroke-dasharray="8,4"/>
+      <text x="460" y="510" text-anchor="middle" fill="#5555aa" font-size="12" font-family="sans-serif" font-style="italic">ApplicationContext (wraps DefaultListableBeanFactory + adds enterprise services)</text>
+
+      <!-- ApplicationContext extra services -->
+      <rect x="30" y="300" width="140" height="170" rx="8" fill="url(#grad-box)" stroke="#5555aa" stroke-width="1.5"/>
+      <text x="100" y="322" text-anchor="middle" fill="#9090dd" font-size="11" font-weight="bold" font-family="sans-serif">AC Services</text>
+      <line x1="40" y1="330" x2="160" y2="330" stroke="#2a2a4a" stroke-width="1"/>
+      <text x="100" y="348" text-anchor="middle" fill="#8080cc" font-size="10" font-family="sans-serif">MessageSource</text>
+      <text x="100" y="366" text-anchor="middle" fill="#8080cc" font-size="10" font-family="sans-serif">EventPublisher</text>
+      <text x="100" y="384" text-anchor="middle" fill="#8080cc" font-size="10" font-family="sans-serif">ResourceLoader</text>
+      <text x="100" y="402" text-anchor="middle" fill="#8080cc" font-size="10" font-family="sans-serif">Environment</text>
+      <text x="100" y="420" text-anchor="middle" fill="#8080cc" font-size="10" font-family="sans-serif">Profiles</text>
+      <text x="100" y="438" text-anchor="middle" fill="#8080cc" font-size="10" font-family="sans-serif">AOP Auto-proxy</text>
+      <text x="100" y="456" text-anchor="middle" fill="#8080cc" font-size="10" font-family="sans-serif">@Async support</text>
+    </svg>
+  </div>
+
+  <h4>Bean Definition and Registration</h4>
+  <p>Every managed object in Spring starts as a <code>BeanDefinition</code> — a metadata object that encodes: class name, scope, constructor arguments, property values, initialization/destruction method names, lazy-init flag, dependency check mode, parent definition name, and more. Beans are registered into <code>BeanDefinitionRegistry</code> either programmatically or via classpath scanning.</p>
+
+  <div class="code-block">
+    <div class="code-label">Java — BeanDefinition internals (what @Bean really produces)</div>
+    <pre>
+// Spring internally creates this for every @Bean method or @Component class:
+GenericBeanDefinition bd = new GenericBeanDefinition();
+bd.setBeanClass(UserService.class);
+bd.setScope(BeanDefinition.SCOPE_SINGLETON); // "singleton" | "prototype" | ...
+bd.setLazyInit(false);                       // eager by default for singletons
+bd.setInitMethodName("init");                // corresponds to @PostConstruct or initMethod=
+bd.setDestroyMethodName("cleanup");          // corresponds to @PreDestroy or destroyMethod=
+bd.getConstructorArgumentValues()
+  .addGenericArgumentValue(new RuntimeBeanReference("userRepository"));
+bd.getPropertyValues()
+  .add("maxRetries", 3);
+
+// Registered into the factory:
+beanFactory.registerBeanDefinition("userService", bd);
+
+// At preInstantiateSingletons(), getBean("userService") triggers full creation pipeline
+    </pre>
+  </div>
+
+  <h4>Bean Scopes</h4>
+  <div class="topic-grid">
+    <div class="topic-card">
+      <h4>singleton</h4>
+      <p>Default. One instance per <code>ApplicationContext</code>. Shared across all injection points. Created eagerly at context startup. <strong>Not thread-safe by design</strong> — application code must ensure thread safety of mutable state.</p>
+    </div>
+    <div class="topic-card">
+      <h4>prototype</h4>
+      <p>New instance on every <code>getBean()</code> call or injection. Spring does <strong>NOT</strong> manage the destroy lifecycle — caller owns destruction. Inject into singleton requires <code>ObjectProvider</code>, <code>@Lookup</code>, or scoped proxy to avoid stale instance.</p>
+    </div>
+    <div class="topic-card">
+      <h4>request</h4>
+      <p>One instance per HTTP request. Bound to <code>RequestContextHolder</code> / <code>RequestAttributes</code>. Requires <code>RequestContextListener</code> or Spring MVC's <code>DispatcherServlet</code>. Destroyed at request completion.</p>
+    </div>
+    <div class="topic-card">
+      <h4>session</h4>
+      <p>One instance per HTTP session. Serialized across cluster nodes if session is replicated. Requires careful design for stateful session data. Proxy mode needed when injecting into singletons.</p>
+    </div>
+    <div class="topic-card">
+      <h4>application</h4>
+      <p>One instance per <code>ServletContext</code>. Similar to singleton within a web application but broader scope — shared across all ApplicationContexts in the same ServletContext (e.g., root + dispatcher contexts).</p>
+    </div>
+    <div class="topic-card">
+      <h4>websocket</h4>
+      <p>One instance per WebSocket session. Available since Spring 4. Requires <code>websocket</code> scope configuration. Each WebSocket connection gets its own bean lifecycle tied to the session lifetime.</p>
+    </div>
+  </div>
+
+  <div class="callout-warning">
+    <strong>Production Pitfall — Singleton Injecting Prototype:</strong> If a singleton bean @Autowires a prototype-scoped bean directly, the prototype is instantiated <em>once</em> at the singleton's creation and reused — defeating the purpose of prototype scope. Fix: inject via <code>ObjectProvider&lt;T></code> (Spring 4.3+), or annotate the lookup method with <code>@Lookup</code> to generate a CGLIB override that calls <code>getBean()</code> each time. Alternatively, use a <code>ScopedProxyMode.TARGET_CLASS</code> scoped proxy.
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- SECTION 2: Dependency Injection                              -->
+  <!-- ============================================================ -->
+  <h3>2. Dependency Injection: Constructor vs Setter vs Field</h3>
+
+  <div class="three-col">
+    <div>
+      <h4>Constructor Injection (Preferred)</h4>
+      <div class="code-block">
+        <div class="code-label">Java — Constructor Injection</div>
+        <pre>
+@Service
+public class OrderService {
+  private final PaymentService payment;
+  private final InventoryService inventory;
+
+  // Spring 4.3+: @Autowired optional
+  // for single constructor
+  public OrderService(
+      PaymentService payment,
+      InventoryService inventory) {
+    this.payment = Objects.requireNonNull(payment);
+    this.inventory = Objects.requireNonNull(inventory);
+  }
+}
+        </pre>
+      </div>
+      <p>✅ Immutable fields (<code>final</code>)<br/>✅ Testable without Spring container<br/>✅ Null-safe — constructor forces provision<br/>✅ Detects circular dependency at startup<br/>✅ Lombok <code>@RequiredArgsConstructor</code> compatible</p>
+    </div>
+    <div>
+      <h4>Setter Injection</h4>
+      <div class="code-block">
+        <div class="code-label">Java — Setter Injection</div>
+        <pre>
+@Service
+public class ReportService {
+  private DataSource dataSource;
+  private Formatter formatter;
+
+  @Autowired
+  public void setDataSource(
+      DataSource dataSource) {
+    this.dataSource = dataSource;
+  }
+
+  @Autowired(required = false)
+  public void setFormatter(
+      Formatter formatter) {
+    this.formatter = formatter;
+  }
+}
+        </pre>
+      </div>
+      <p>✅ Optional dependencies (<code>required=false</code>)<br/>✅ Allows re-injection post-creation<br/>⚠️ Mutable — fields can be null until set<br/>⚠️ Less explicit about mandatory dependencies<br/>✅ Good for optional/default-overridable deps</p>
+    </div>
+    <div>
+      <h4>Field Injection (Avoid in Production)</h4>
+      <div class="code-block">
+        <div class="code-label">Java — Field Injection (Anti-Pattern)</div>
+        <pre>
+@Service
+public class UserService {
+  @Autowired  // ← Anti-pattern
+  private UserRepository repo;
+
+  @Autowired
+  private EmailService email;
+
+  // Problems:
+  // - Cannot be final
+  // - Requires Spring to test
+  // - Hides dependencies
+  // - Breaks encapsulation
+  // - Hard to detect
+  //   null pointer in tests
+}
+        </pre>
+      </div>
+      <p>❌ Fields cannot be <code>final</code><br/>❌ Requires reflection (Spring magic)<br/>❌ Not testable via <code>new</code><br/>❌ Hidden dependencies<br/>❌ SonarQube flags as issue<br/>✅ Only acceptable: test classes with <code>@SpringBootTest</code></p>
+    </div>
+  </div>
+
+  <h4>@Autowired Resolution Algorithm</h4>
+  <p>When Spring resolves <code>@Autowired</code>, it follows a precise algorithm: (1) Find all beans matching the required <em>type</em>; (2) If exactly one match, inject it; (3) If multiple matches, narrow by <code>@Qualifier</code> name or bean name matching parameter name; (4) If still ambiguous, check for <code>@Primary</code>; (5) If no unique resolution, throw <code>NoUniqueBeanDefinitionException</code>.</p>
+
+  <div class="code-block">
+    <div class="code-label">Java — @Qualifier and @Primary disambiguation</div>
+    <pre>
+@Configuration
+public class DataSourceConfig {
+    @Bean @Primary
+    public DataSource primaryDataSource() { /* read-write */ }
+
+    @Bean("readOnlyDataSource")
+    public DataSource readOnlyDataSource() { /* read replica */ }
+}
+
+@Service
+public class ReadService {
+    private final DataSource ds;
+
+    public ReadService(
+            @Qualifier("readOnlyDataSource") DataSource ds) {
+        this.ds = ds;  // Gets read replica, not primary
+    }
+}
+
+// Custom qualifier annotation (cleaner approach):
+@Target({ElementType.FIELD, ElementType.PARAMETER})
+@Retention(RetentionPolicy.RUNTIME)
+@Qualifier
+public @interface ReadOnly {}
+
+// Usage:
+public ReadService(@ReadOnly DataSource ds) { ... }
+    </pre>
+  </div>
+
+  <h4>Circular Dependency</h4>
+  <p>A circular dependency occurs when Bean A depends on Bean B and Bean B depends on Bean A (directly or transitively). Spring handles this differently based on injection type:</p>
+
+  <div class="two-col">
+    <div>
+      <p><strong>Constructor injection circular dependency</strong> is detected at startup and throws <code>BeanCurrentlyInCreationException</code> — this is actually the desired behavior as it forces you to refactor.</p>
+      <p><strong>Setter/field injection</strong> circular dependency was historically resolved via Spring's 3-level singleton cache (singletonObjects, earlySingletonObjects, singletonFactories), which allows early exposure of an incompletely initialized bean. This relies on CGLIB proxying and is fragile.</p>
+      <p>Spring Boot 2.6+ disallows circular dependencies by default. Set <code>spring.main.allow-circular-references=true</code> to re-enable (not recommended). Fix patterns: extract shared dependency to a third bean, use <code>@Lazy</code> on one constructor parameter, or use event-driven communication.</p>
+    </div>
+    <div>
+      <div class="code-block">
+        <div class="code-label">Java — Breaking circular dependency with @Lazy</div>
+        <pre>
+// A depends on B, B depends on A — circular!
+@Service
+public class ServiceA {
+  private final ServiceB b;
+
+  // @Lazy creates a CGLIB proxy for ServiceB
+  // Actual bean created on first method call
+  public ServiceA(@Lazy ServiceB b) {
+    this.b = b;
+  }
+}
+
+@Service
+public class ServiceB {
+  private final ServiceA a;
+
+  public ServiceB(ServiceA a) {
+    this.a = a;
+  }
+}
+
+// Better: extract shared logic into ServiceC
+// ServiceA → ServiceC ← ServiceB
+        </pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- SECTION 3: Bean Lifecycle                                    -->
+  <!-- ============================================================ -->
+  <h3>3. Bean Lifecycle: Complete Phase-by-Phase Breakdown</h3>
+
+  <p>Spring's bean lifecycle is one of the most frequently tested topics in senior interviews. Every phase serves a specific purpose and each interface / annotation targets a different integration point. Understanding the <em>exact order</em> is critical.</p>
+
+  <!-- Bean Lifecycle SVG -->
+  <div class="diagram-container">
+    <h4>Complete Spring Bean Lifecycle Flow</h4>
+    <svg viewBox="0 0 980 820" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:980px;">
+      <defs>
+        <marker id="arr-lc" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 9 3.5, 0 7" fill="#7c83fd"/>
+        </marker>
+        <marker id="arr-lc-red" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 9 3.5, 0 7" fill="#ff6b6b"/>
+        </marker>
+        <linearGradient id="lc-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" style="stop-color:#0f0f20;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#1a1a3e;stop-opacity:1"/>
+        </linearGradient>
+        <linearGradient id="lc-phase1" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" style="stop-color:#1a3a5e;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#1a4a7e;stop-opacity:1"/>
+        </linearGradient>
+        <linearGradient id="lc-phase2" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" style="stop-color:#2a4a2a;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#1a6a3a;stop-opacity:1"/>
+        </linearGradient>
+        <linearGradient id="lc-phase3" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" style="stop-color:#4a2a4a;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#6a2a7a;stop-opacity:1"/>
+        </linearGradient>
+        <linearGradient id="lc-destroy" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" style="stop-color:#4a1a1a;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#7a2a2a;stop-opacity:1"/>
+        </linearGradient>
+      </defs>
+      <rect width="980" height="820" fill="url(#lc-bg)" rx="14"/>
+      <text x="490" y="34" text-anchor="middle" fill="#e0e0ff" font-size="15" font-weight="bold" font-family="sans-serif">Spring Bean Complete Lifecycle</text>
+
+      <!-- Phase labels (left side) -->
+      <rect x="16" y="56" width="80" height="360" rx="6" fill="#1a1a3e" stroke="#3a3a7a" stroke-width="1"/>
+      <text x="56" y="240" text-anchor="middle" fill="#7c83fd" font-size="11" font-weight="bold" font-family="sans-serif" transform="rotate(-90,56,240)">CREATION PHASE</text>
+
+      <rect x="16" y="428" width="80" height="120" rx="6" fill="#1a1a3e" stroke="#3a5a3a" stroke-width="1"/>
+      <text x="56" y="488" text-anchor="middle" fill="#43e97b" font-size="11" font-weight="bold" font-family="sans-serif" transform="rotate(-90,56,488)">READY</text>
+
+      <rect x="16" y="560" width="80" height="230" rx="6" fill="#1a1a3e" stroke="#7a2a2a" stroke-width="1"/>
+      <text x="56" y="680" text-anchor="middle" fill="#ff6b6b" font-size="11" font-weight="bold" font-family="sans-serif" transform="rotate(-90,56,680)">DESTRUCTION</text>
+
+      <!-- Step boxes -->
+      <!-- 1. Instantiation -->
+      <rect x="110" y="60" width="840" height="52" rx="8" fill="url(#lc-phase1)" stroke="#5577aa" stroke-width="1.5"/>
+      <text x="130" y="81" fill="#fff" font-size="12" font-weight="bold" font-family="sans-serif">① Instantiation</text>
+      <text x="130" y="100" fill="#9ab0cc" font-size="10" font-family="sans-serif">Constructor called (or CGLIB subclass for @Configuration). Bean allocated but no properties set. All constructor args already resolved recursively.</text>
+
+      <!-- 2. Populate Properties -->
+      <rect x="110" y="125" width="840" height="52" rx="8" fill="url(#lc-phase1)" stroke="#5577aa" stroke-width="1.5"/>
+      <text x="130" y="146" fill="#fff" font-size="12" font-weight="bold" font-family="sans-serif">② Populate Properties</text>
+      <text x="130" y="165" fill="#9ab0cc" font-size="10" font-family="sans-serif">@Autowired / @Value / @Inject setter/field injection applied. PropertyValues from BeanDefinition merged. AutowiredAnnotationBeanPostProcessor processes fields &amp; methods via reflection.</text>
+
+      <!-- 3. BeanNameAware -->
+      <rect x="110" y="190" width="270" height="52" rx="8" fill="url(#lc-phase1)" stroke="#5577aa" stroke-width="1.5"/>
+      <text x="130" y="211" fill="#7fc4ff" font-size="11" font-weight="bold" font-family="sans-serif">③ BeanNameAware</text>
+      <text x="130" y="229" fill="#9ab0cc" font-size="10" font-family="sans-serif">setBeanName(String name) called if bean implements BeanNameAware</text>
+
+      <!-- 4. BeanFactoryAware -->
+      <rect x="390" y="190" width="270" height="52" rx="8" fill="url(#lc-phase1)" stroke="#5577aa" stroke-width="1.5"/>
+      <text x="410" y="211" fill="#7fc4ff" font-size="11" font-weight="bold" font-family="sans-serif">④ BeanFactoryAware</text>
+      <text x="410" y="229" fill="#9ab0cc" font-size="10" font-family="sans-serif">setBeanFactory(BeanFactory) called. Access to the owning factory.</text>
+
+      <!-- 5. ApplicationContextAware -->
+      <rect x="670" y="190" width="280" height="52" rx="8" fill="url(#lc-phase1)" stroke="#5577aa" stroke-width="1.5"/>
+      <text x="690" y="211" fill="#7fc4ff" font-size="11" font-weight="bold" font-family="sans-serif">⑤ ApplicationContextAware</text>
+      <text x="690" y="229" fill="#9ab0cc" font-size="10" font-family="sans-serif">setApplicationContext(ctx) called. Full AC access.</text>
+
+      <!-- 6. postProcessBeforeInitialization -->
+      <rect x="110" y="256" width="840" height="52" rx="8" fill="url(#lc-phase2)" stroke="#44aa66" stroke-width="1.5"/>
+      <text x="130" y="277" fill="#7fff9f" font-size="12" font-weight="bold" font-family="sans-serif">⑥ BeanPostProcessor.postProcessBeforeInitialization()</text>
+      <text x="130" y="296" fill="#90cc9a" font-size="10" font-family="sans-serif">All registered BPPs called in order. @Async, @Transactional proxying infrastructure hooks here. Return wrapped/replaced bean.</text>
+
+      <!-- 7. @PostConstruct -->
+      <rect x="110" y="321" width="410" height="52" rx="8" fill="url(#lc-phase2)" stroke="#44aa66" stroke-width="1.5"/>
+      <text x="130" y="342" fill="#7fff9f" font-size="11" font-weight="bold" font-family="sans-serif">⑦ @PostConstruct (JSR-250)</text>
+      <text x="130" y="361" fill="#90cc9a" font-size="10" font-family="sans-serif">CommonAnnotationBPP invokes @PostConstruct method. No args allowed. Executes after dependency injection.</text>
+
+      <!-- 8. InitializingBean -->
+      <rect x="530" y="321" width="420" height="52" rx="8" fill="url(#lc-phase2)" stroke="#44aa66" stroke-width="1.5"/>
+      <text x="550" y="342" fill="#7fff9f" font-size="11" font-weight="bold" font-family="sans-serif">⑧ InitializingBean.afterPropertiesSet()</text>
+      <text x="550" y="361" fill="#90cc9a" font-size="10" font-family="sans-serif">Spring-specific interface. Called after @PostConstruct. More tightly coupled to Spring API.</text>
+
+      <!-- 9. Custom init method -->
+      <rect x="110" y="386" width="840" height="30" rx="8" fill="url(#lc-phase2)" stroke="#44aa66" stroke-width="1.5"/>
+      <text x="130" y="405" fill="#7fff9f" font-size="11" font-weight="bold" font-family="sans-serif">⑨ Custom init-method (initMethod= / @Bean(initMethod=)) — runs last in init chain</text>
+
+      <!-- 10. postProcessAfterInitialization -->
+      <rect x="110" y="428" width="840" height="52" rx="8" fill="url(#lc-phase3)" stroke="#aa66cc" stroke-width="1.5"/>
+      <text x="130" y="449" fill="#dda0ff" font-size="12" font-weight="bold" font-family="sans-serif">⑩ BeanPostProcessor.postProcessAfterInitialization()</text>
+      <text x="130" y="468" fill="#c090d8" font-size="10" font-family="sans-serif">AOP proxies created HERE via AbstractAutoProxyCreator. This is where @Transactional, @Cacheable, @Async method interceptors are woven. The proxy replaces the original bean reference.</text>
+
+      <!-- READY -->
+      <rect x="110" y="492" width="840" height="50" rx="8" fill="#0a3a18" stroke="#43e97b" stroke-width="2.5"/>
+      <text x="490" y="518" text-anchor="middle" fill="#43e97b" font-size="14" font-weight="bold" font-family="sans-serif">⑪ BEAN READY — Registered in Singleton Registry — Available via getBean()</text>
+      <text x="490" y="536" text-anchor="middle" fill="#70c080" font-size="10" font-family="sans-serif">Stored in singletonObjects map (1st level cache). ApplicationContext.getBean() returns this instance.</text>
+
+      <!-- Destruction phase -->
+      <rect x="110" y="556" width="840" height="52" rx="8" fill="url(#lc-destroy)" stroke="#aa4444" stroke-width="1.5"/>
+      <text x="130" y="577" fill="#ffaaaa" font-size="12" font-weight="bold" font-family="sans-serif">⑫ Context Shutdown Signal (ctx.close() or JVM shutdown hook)</text>
+      <text x="130" y="596" fill="#cc8888" font-size="10" font-family="sans-serif">ApplicationContext registers a JVM shutdown hook via Runtime.addShutdownHook(). ctx.close() triggers destruction pipeline.</text>
+
+      <rect x="110" y="621" width="410" height="52" rx="8" fill="url(#lc-destroy)" stroke="#aa4444" stroke-width="1.5"/>
+      <text x="130" y="642" fill="#ffaaaa" font-size="11" font-weight="bold" font-family="sans-serif">⑬ @PreDestroy (JSR-250)</text>
+      <text x="130" y="661" fill="#cc8888" font-size="10" font-family="sans-serif">CommonAnnotationBPP invokes @PreDestroy method. Close resources, cancel scheduled tasks.</text>
+
+      <rect x="530" y="621" width="420" height="52" rx="8" fill="url(#lc-destroy)" stroke="#aa4444" stroke-width="1.5"/>
+      <text x="550" y="642" fill="#ffaaaa" font-size="11" font-weight="bold" font-family="sans-serif">⑭ DisposableBean.destroy()</text>
+      <text x="550" y="661" fill="#cc8888" font-size="10" font-family="sans-serif">Spring-specific. Called after @PreDestroy. Runs in reverse creation order.</text>
+
+      <rect x="110" y="686" width="840" height="30" rx="8" fill="url(#lc-destroy)" stroke="#aa4444" stroke-width="1.5"/>
+      <text x="130" y="705" fill="#ffaaaa" font-size="11" font-weight="bold" font-family="sans-serif">⑮ Custom destroy-method (destroyMethod= / @Bean(destroyMethod=)) — runs last</text>
+
+      <!-- Arrows between steps -->
+      <line x1="490" y1="112" x2="490" y2="125" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arr-lc)"/>
+      <line x1="490" y1="177" x2="490" y2="190" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arr-lc)"/>
+      <line x1="245" y1="242" x2="490" y2="256" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arr-lc)"/>
+      <line x1="525" y1="242" x2="490" y2="256" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arr-lc)"/>
+      <line x1="810" y1="242" x2="490" y2="256" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arr-lc)"/>
+      <line x1="490" y1="308" x2="490" y2="321" stroke="#43e97b" stroke-width="1.5" marker-end="url(#arr-lc)"/>
+      <line x1="315" y1="373" x2="490" y2="386" stroke="#43e97b" stroke-width="1.5" marker-end="url(#arr-lc)"/>
+      <line x1="740" y1="373" x2="490" y2="386" stroke="#43e97b" stroke-width="1.5" marker-end="url(#arr-lc)"/>
+      <line x1="490" y1="416" x2="490" y2="428" stroke="#aa66cc" stroke-width="1.5" marker-end="url(#arr-lc)"/>
+      <line x1="490" y1="480" x2="490" y2="492" stroke="#43e97b" stroke-width="2" marker-end="url(#arr-lc)"/>
+      <line x1="490" y1="542" x2="490" y2="556" stroke="#ff6b6b" stroke-width="1.5" marker-end="url(#arr-lc-red)"/>
+      <line x1="490" y1="608" x2="490" y2="621" stroke="#ff6b6b" stroke-width="1.5" marker-end="url(#arr-lc-red)"/>
+      <line x1="315" y1="673" x2="490" y2="686" stroke="#ff6b6b" stroke-width="1.5" marker-end="url(#arr-lc-red)"/>
+      <line x1="740" y1="673" x2="490" y2="686" stroke="#ff6b6b" stroke-width="1.5" marker-end="url(#arr-lc-red)"/>
+
+      <!-- NOTE: @PostConstruct vs afterPropertiesSet order -->
+      <text x="490" y="786" text-anchor="middle" fill="#888" font-size="10" font-family="sans-serif" font-style="italic">Note: @PostConstruct fires before afterPropertiesSet() which fires before custom init-method — same for destroy: @PreDestroy → destroy() → custom</text>
+    </svg>
+  </div>
+
+  <div class="callout-tip">
+    <strong>Interview Tip — Lifecycle Order:</strong> The canonical order question: <em>"In what order do Spring initialization callbacks fire?"</em>
+    Answer: postProcessBeforeInitialization → @PostConstruct → afterPropertiesSet() → init-method → postProcessAfterInitialization.
+    For destruction: @PreDestroy → destroy() → custom destroy-method. Beans destroyed in <strong>reverse registration order</strong>.
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- SECTION 4: Spring Boot                                       -->
+  <!-- ============================================================ -->
+  <h3>4. Spring Boot: Auto-Configuration &amp; Production Readiness</h3>
+
+  <h4>@SpringBootApplication Decomposed</h4>
+  <div class="code-block">
+    <div class="code-label">Java — @SpringBootApplication is a meta-annotation</div>
+    <pre>
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@SpringBootConfiguration        // ≡ @Configuration — marks as config class
+@EnableAutoConfiguration        // Triggers auto-config machinery
+@ComponentScan(excludeFilters = {
+    @Filter(type = FilterType.CUSTOM,
+            classes = TypeExcludeFilter.class),
+    @Filter(type = FilterType.CUSTOM,
+            classes = AutoConfigurationExcludeFilter.class)})
+public @interface SpringBootApplication {
+    // exclude specific auto-configs:
+    Class&lt;?>[] exclude() default {};
+    // excludeName for non-classpath classes:
+    String[] excludeName() default {};
+    // override default scan package:
+    String[] scanBasePackages() default {};
+}
+    </pre>
+  </div>
+
+  <h4>Auto-Configuration Mechanism</h4>
+  <p>Auto-configuration is driven by the <code>@EnableAutoConfiguration</code> annotation, which imports <code>AutoConfigurationImportSelector</code>. This selector reads candidate configuration class names from <code>META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports</code> (Spring Boot 2.7+; previously <code>spring.factories</code>). Each candidate is conditionally applied based on <code>@Conditional*</code> annotations.</p>
+
+  <div class="code-block">
+    <div class="code-label">Java — How auto-configuration conditions work</div>
+    <pre>
+// DataSource auto-config (simplified):
+@AutoConfiguration
+@ConditionalOnClass({ DataSource.class, EmbeddedDatabaseType.class })
+@ConditionalOnMissingBean(type = "io.r2dbc.spi.ConnectionFactory")
+@EnableConfigurationProperties(DataSourceProperties.class)
+@Import({ DataSourcePoolMetadataProvidersConfiguration.class,
+          DataSourceCheckpointRestoreConfiguration.class })
+public class DataSourceAutoConfiguration {
+
+    @Configuration(proxyBeanMethods = false)
+    @Conditional(EmbeddedDatabaseCondition.class)
+    @ConditionalOnMissingBean({ DataSource.class, XADataSource.class })
+    @Import(EmbeddedDataSourceConfiguration.class)
+    protected static class EmbeddedDatabaseConfiguration {}
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnMissingBean({ DataSource.class, XADataSource.class })
+    @ConditionalOnProperty(name = "spring.datasource.type")
+    static class Generic {
+        @Bean
+        DataSource dataSource(DataSourceProperties properties) {
+            return properties.initializeDataSourceBuilder().build();
+        }
+    }
+}
+
+// Key @Conditional annotations:
+// @ConditionalOnClass         — class present on classpath
+// @ConditionalOnMissingClass  — class absent
+// @ConditionalOnBean          — bean of type exists
+// @ConditionalOnMissingBean   — bean of type absent (most common)
+// @ConditionalOnProperty      — property matches value
+// @ConditionalOnResource      — resource exists
+// @ConditionalOnWebApplication — is a web app
+// @ConditionalOnExpression    — SpEL expression is true
+    </pre>
+  </div>
+
+  <!-- Spring Boot Startup Sequence SVG -->
+  <div class="diagram-container">
+    <h4>Spring Boot Startup Sequence</h4>
+    <svg viewBox="0 0 960 680" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:960px;">
+      <defs>
+        <marker id="arr-boot" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 9 3.5, 0 7" fill="#7c83fd"/>
+        </marker>
+        <linearGradient id="boot-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" style="stop-color:#0a0a1e;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#1a1a3a;stop-opacity:1"/>
+        </linearGradient>
+      </defs>
+      <rect width="960" height="680" fill="url(#boot-bg)" rx="12"/>
+      <text x="480" y="30" text-anchor="middle" fill="#e0e0ff" font-size="14" font-weight="bold" font-family="sans-serif">Spring Boot Application Startup Sequence</text>
+
+      <!-- Steps as flowing rectangles -->
+      <!-- Column 1 (left) -->
+      <rect x="30" y="50" width="200" height="52" rx="8" fill="#1a2a4a" stroke="#5577cc" stroke-width="1.5"/>
+      <text x="130" y="73" text-anchor="middle" fill="#aad4ff" font-size="11" font-weight="bold" font-family="sans-serif">① main() →</text>
+      <text x="130" y="91" text-anchor="middle" fill="#7aafdd" font-size="10" font-family="sans-serif">SpringApplication.run()</text>
+
+      <rect x="30" y="125" width="200" height="52" rx="8" fill="#1a2a4a" stroke="#5577cc" stroke-width="1.5"/>
+      <text x="130" y="148" text-anchor="middle" fill="#aad4ff" font-size="11" font-weight="bold" font-family="sans-serif">② SpringApplication init</text>
+      <text x="130" y="166" text-anchor="middle" fill="#7aafdd" font-size="10" font-family="sans-serif">detect app type, load listeners</text>
+
+      <rect x="30" y="200" width="200" height="52" rx="8" fill="#1a2a4a" stroke="#5577cc" stroke-width="1.5"/>
+      <text x="130" y="223" text-anchor="middle" fill="#aad4ff" font-size="11" font-weight="bold" font-family="sans-serif">③ ApplicationStarting event</text>
+      <text x="130" y="241" text-anchor="middle" fill="#7aafdd" font-size="10" font-family="sans-serif">SpringApplicationRunListeners</text>
+
+      <rect x="30" y="275" width="200" height="52" rx="8" fill="#1a2a4a" stroke="#5577cc" stroke-width="1.5"/>
+      <text x="130" y="298" text-anchor="middle" fill="#aad4ff" font-size="11" font-weight="bold" font-family="sans-serif">④ Prepare Environment</text>
+      <text x="130" y="316" text-anchor="middle" fill="#7aafdd" font-size="10" font-family="sans-serif">ConfigurableEnvironment, properties, profiles</text>
+
+      <rect x="30" y="350" width="200" height="52" rx="8" fill="#1a2a4a" stroke="#5577cc" stroke-width="1.5"/>
+      <text x="130" y="373" text-anchor="middle" fill="#aad4ff" font-size="11" font-weight="bold" font-family="sans-serif">⑤ Print Banner</text>
+      <text x="130" y="391" text-anchor="middle" fill="#7aafdd" font-size="10" font-family="sans-serif">spring.banner.* config</text>
+
+      <rect x="30" y="425" width="200" height="52" rx="8" fill="#1a2a4a" stroke="#5577cc" stroke-width="1.5"/>
+      <text x="130" y="448" text-anchor="middle" fill="#aad4ff" font-size="11" font-weight="bold" font-family="sans-serif">⑥ Create ApplicationContext</text>
+      <text x="130" y="466" text-anchor="middle" fill="#7aafdd" font-size="10" font-family="sans-serif">AnnotationConfigServletWebServerAC</text>
+
+      <!-- Column 2 (center-left) -->
+      <rect x="260" y="50" width="200" height="52" rx="8" fill="#1a3a2a" stroke="#44aa66" stroke-width="1.5"/>
+      <text x="360" y="73" text-anchor="middle" fill="#aaffd4" font-size="11" font-weight="bold" font-family="sans-serif">⑦ Prepare Context</text>
+      <text x="360" y="91" text-anchor="middle" fill="#80ccaa" font-size="10" font-family="sans-serif">initializers, beanNameGenerator</text>
+
+      <rect x="260" y="125" width="200" height="52" rx="8" fill="#1a3a2a" stroke="#44aa66" stroke-width="1.5"/>
+      <text x="360" y="148" text-anchor="middle" fill="#aaffd4" font-size="11" font-weight="bold" font-family="sans-serif">⑧ Load Bean Definitions</text>
+      <text x="360" y="166" text-anchor="middle" fill="#80ccaa" font-size="10" font-family="sans-serif">@SpringBootApplication class as source</text>
+
+      <rect x="260" y="200" width="200" height="52" rx="8" fill="#1a3a2a" stroke="#44aa66" stroke-width="1.5"/>
+      <text x="360" y="223" text-anchor="middle" fill="#aaffd4" font-size="11" font-weight="bold" font-family="sans-serif">⑨ Context Refresh</text>
+      <text x="360" y="241" text-anchor="middle" fill="#80ccaa" font-size="10" font-family="sans-serif">AbstractApplicationContext.refresh()</text>
+
+      <rect x="260" y="275" width="200" height="52" rx="8" fill="#1a3a2a" stroke="#44aa66" stroke-width="1.5"/>
+      <text x="360" y="298" text-anchor="middle" fill="#aaffd4" font-size="11" font-weight="bold" font-family="sans-serif">⑩ BFPPs executed</text>
+      <text x="360" y="316" text-anchor="middle" fill="#80ccaa" font-size="10" font-family="sans-serif">ConfigurationClassPostProcessor scans @Component tree</text>
+
+      <rect x="260" y="350" width="200" height="52" rx="8" fill="#1a3a2a" stroke="#44aa66" stroke-width="1.5"/>
+      <text x="360" y="373" text-anchor="middle" fill="#aaffd4" font-size="11" font-weight="bold" font-family="sans-serif">⑪ Auto-Config applied</text>
+      <text x="360" y="391" text-anchor="middle" fill="#80ccaa" font-size="10" font-family="sans-serif">@Conditional evaluation, @Import chains</text>
+
+      <rect x="260" y="425" width="200" height="52" rx="8" fill="#1a3a2a" stroke="#44aa66" stroke-width="1.5"/>
+      <text x="360" y="448" text-anchor="middle" fill="#aaffd4" font-size="11" font-weight="bold" font-family="sans-serif">⑫ BeanPostProcessors registered</text>
+      <text x="360" y="466" text-anchor="middle" fill="#80ccaa" font-size="10" font-family="sans-serif">AutowiredAnnotation, CommonAnnotation, etc.</text>
+
+      <!-- Column 3 (center-right) -->
+      <rect x="490" y="50" width="200" height="52" rx="8" fill="#3a1a4a" stroke="#9944cc" stroke-width="1.5"/>
+      <text x="590" y="73" text-anchor="middle" fill="#ddaaff" font-size="11" font-weight="bold" font-family="sans-serif">⑬ Singleton Instantiation</text>
+      <text x="590" y="91" text-anchor="middle" fill="#aa88cc" font-size="10" font-family="sans-serif">preInstantiateSingletons() — all lifecycle phases</text>
+
+      <rect x="490" y="125" width="200" height="52" rx="8" fill="#3a1a4a" stroke="#9944cc" stroke-width="1.5"/>
+      <text x="590" y="148" text-anchor="middle" fill="#ddaaff" font-size="11" font-weight="bold" font-family="sans-serif">⑭ Embedded Server Start</text>
+      <text x="590" y="166" text-anchor="middle" fill="#aa88cc" font-size="10" font-family="sans-serif">TomcatWebServer / Netty / Undertow</text>
+
+      <rect x="490" y="200" width="200" height="52" rx="8" fill="#3a1a4a" stroke="#9944cc" stroke-width="1.5"/>
+      <text x="590" y="223" text-anchor="middle" fill="#ddaaff" font-size="11" font-weight="bold" font-family="sans-serif">⑮ ContextRefreshed Event</text>
+      <text x="590" y="241" text-anchor="middle" fill="#aa88cc" font-size="10" font-family="sans-serif">@EventListener, ApplicationListener callbacks</text>
+
+      <rect x="490" y="275" width="200" height="52" rx="8" fill="#3a1a4a" stroke="#9944cc" stroke-width="1.5"/>
+      <text x="590" y="298" text-anchor="middle" fill="#ddaaff" font-size="11" font-weight="bold" font-family="sans-serif">⑯ SmartLifecycle.start()</text>
+      <text x="590" y="316" text-anchor="middle" fill="#aa88cc" font-size="10" font-family="sans-serif">Ordered lifecycle components started</text>
+
+      <rect x="490" y="350" width="200" height="52" rx="8" fill="#3a1a4a" stroke="#9944cc" stroke-width="1.5"/>
+      <text x="590" y="373" text-anchor="middle" fill="#ddaaff" font-size="11" font-weight="bold" font-family="sans-serif">⑰ ApplicationStarted Event</text>
+      <text x="590" y="391" text-anchor="middle" fill="#aa88cc" font-size="10" font-family="sans-serif">Before CommandLineRunner execution</text>
+
+      <rect x="490" y="425" width="200" height="52" rx="8" fill="#3a1a4a" stroke="#9944cc" stroke-width="1.5"/>
+      <text x="590" y="448" text-anchor="middle" fill="#ddaaff" font-size="11" font-weight="bold" font-family="sans-serif">⑱ CommandLineRunner /</text>
+      <text x="590" y="466" text-anchor="middle" fill="#aa88cc" font-size="10" font-family="sans-serif">ApplicationRunner callbacks</text>
+
+      <!-- Column 4 (right) — Final -->
+      <rect x="720" y="50" width="220" height="430" rx="12" fill="#0a3a0a" stroke="#43e97b" stroke-width="2.5"/>
+      <text x="830" y="80" text-anchor="middle" fill="#43e97b" font-size="14" font-weight="bold" font-family="sans-serif">APPLICATION</text>
+      <text x="830" y="100" text-anchor="middle" fill="#43e97b" font-size="14" font-weight="bold" font-family="sans-serif">RUNNING</text>
+      <line x1="730" y1="112" x2="930" y2="112" stroke="#1a5a1a" stroke-width="1"/>
+      <text x="830" y="140" text-anchor="middle" fill="#80cc80" font-size="11" font-family="sans-serif">Embedded Tomcat</text>
+      <text x="830" y="160" text-anchor="middle" fill="#80cc80" font-size="11" font-family="sans-serif">port 8080 (default)</text>
+      <text x="830" y="195" text-anchor="middle" fill="#80cc80" font-size="11" font-family="sans-serif">Actuator endpoints</text>
+      <text x="830" y="215" text-anchor="middle" fill="#80cc80" font-size="11" font-family="sans-serif">/actuator/health</text>
+      <text x="830" y="235" text-anchor="middle" fill="#80cc80" font-size="11" font-family="sans-serif">/actuator/metrics</text>
+      <text x="830" y="270" text-anchor="middle" fill="#80cc80" font-size="11" font-family="sans-serif">HTTP/gRPC ready</text>
+      <text x="830" y="310" text-anchor="middle" fill="#70aa70" font-size="10" font-family="sans-serif">startup time tracked</text>
+      <text x="830" y="328" text-anchor="middle" fill="#70aa70" font-size="10" font-family="sans-serif">ApplicationReadyEvent</text>
+
+      <!-- Arrows between columns -->
+      <line x1="230" y1="76" x2="260" y2="76" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+      <line x1="230" y1="151" x2="260" y2="151" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+      <line x1="230" y1="226" x2="260" y2="226" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+      <line x1="230" y1="301" x2="260" y2="301" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+      <line x1="230" y1="376" x2="260" y2="376" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+      <line x1="230" y1="451" x2="260" y2="451" stroke="#7c83fd" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+
+      <line x1="460" y1="76" x2="490" y2="76" stroke="#44aa66" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+      <line x1="460" y1="151" x2="490" y2="151" stroke="#44aa66" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+      <line x1="460" y1="226" x2="490" y2="226" stroke="#44aa66" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+      <line x1="460" y1="301" x2="490" y2="301" stroke="#44aa66" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+      <line x1="460" y1="376" x2="490" y2="376" stroke="#44aa66" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+      <line x1="460" y1="451" x2="490" y2="451" stroke="#44aa66" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+
+      <line x1="690" y1="76" x2="720" y2="200" stroke="#9944cc" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+      <line x1="690" y1="151" x2="720" y2="230" stroke="#9944cc" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+      <line x1="690" y1="301" x2="720" y2="270" stroke="#9944cc" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+      <line x1="690" y1="376" x2="720" y2="310" stroke="#9944cc" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+      <line x1="690" y1="451" x2="720" y2="380" stroke="#9944cc" stroke-width="1.5" marker-end="url(#arr-boot)"/>
+
+      <!-- Down arrows in columns -->
+      <line x1="130" y1="102" x2="130" y2="125" stroke="#5577cc" stroke-width="1.2" marker-end="url(#arr-boot)"/>
+      <line x1="130" y1="177" x2="130" y2="200" stroke="#5577cc" stroke-width="1.2" marker-end="url(#arr-boot)"/>
+      <line x1="130" y1="252" x2="130" y2="275" stroke="#5577cc" stroke-width="1.2" marker-end="url(#arr-boot)"/>
+      <line x1="130" y1="327" x2="130" y2="350" stroke="#5577cc" stroke-width="1.2" marker-end="url(#arr-boot)"/>
+      <line x1="130" y1="402" x2="130" y2="425" stroke="#5577cc" stroke-width="1.2" marker-end="url(#arr-boot)"/>
+
+      <line x1="360" y1="102" x2="360" y2="125" stroke="#44aa66" stroke-width="1.2" marker-end="url(#arr-boot)"/>
+      <line x1="360" y1="177" x2="360" y2="200" stroke="#44aa66" stroke-width="1.2" marker-end="url(#arr-boot)"/>
+      <line x1="360" y1="252" x2="360" y2="275" stroke="#44aa66" stroke-width="1.2" marker-end="url(#arr-boot)"/>
+      <line x1="360" y1="327" x2="360" y2="350" stroke="#44aa66" stroke-width="1.2" marker-end="url(#arr-boot)"/>
+      <line x1="360" y1="402" x2="360" y2="425" stroke="#44aa66" stroke-width="1.2" marker-end="url(#arr-boot)"/>
+
+      <line x1="590" y1="102" x2="590" y2="125" stroke="#9944cc" stroke-width="1.2" marker-end="url(#arr-boot)"/>
+      <line x1="590" y1="177" x2="590" y2="200" stroke="#9944cc" stroke-width="1.2" marker-end="url(#arr-boot)"/>
+      <line x1="590" y1="252" x2="590" y2="275" stroke="#9944cc" stroke-width="1.2" marker-end="url(#arr-boot)"/>
+      <line x1="590" y1="327" x2="590" y2="350" stroke="#9944cc" stroke-width="1.2" marker-end="url(#arr-boot)"/>
+      <line x1="590" y1="402" x2="590" y2="425" stroke="#9944cc" stroke-width="1.2" marker-end="url(#arr-boot)"/>
+
+      <text x="480" y="650" text-anchor="middle" fill="#555" font-size="10" font-family="sans-serif" font-style="italic">AbstractApplicationContext.refresh() contains 12 ordered template method calls — the backbone of every Spring startup</text>
+    </svg>
+  </div>
+
+  <h4>Spring Boot Actuator</h4>
+  <p>Actuator exposes production-ready endpoints over HTTP (or JMX). Essential for observability in production deployments.</p>
+  <div class="code-block">
+    <div class="code-label">YAML — Actuator production configuration</div>
+    <pre>
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,loggers,threaddump,heapdump
+      base-path: /actuator
+  endpoint:
+    health:
+      show-details: when-authorized  # never | always | when-authorized
+      group:
+        readiness:
+          include: db, redis
+        liveness:
+          include: ping
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+  server:
+    port: 9090  # Separate management port — critical for security
+    </pre>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- SECTION 5: Spring MVC                                        -->
+  <!-- ============================================================ -->
+  <h3>5. Spring MVC: DispatcherServlet &amp; Request Processing Pipeline</h3>
+
+  <p>Spring MVC is a front-controller pattern implementation. The <code>DispatcherServlet</code> is the central dispatcher that orchestrates request processing through a pipeline of configurable strategy objects.</p>
+
+  <!-- DispatcherServlet Flow SVG -->
+  <div class="diagram-container">
+    <h4>DispatcherServlet Request Processing Flow</h4>
+    <svg viewBox="0 0 960 560" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:960px;">
+      <defs>
+        <marker id="arr-mvc" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 9 3.5, 0 7" fill="#7c83fd"/>
+        </marker>
+        <marker id="arr-mvc-ret" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 9 3.5, 0 7" fill="#43e97b"/>
+        </marker>
+        <linearGradient id="mvc-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" style="stop-color:#0a0a1e;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#1a1a3a;stop-opacity:1"/>
+        </linearGradient>
+      </defs>
+      <rect width="960" height="560" fill="url(#mvc-bg)" rx="12"/>
+      <text x="480" y="28" text-anchor="middle" fill="#e0e0ff" font-size="14" font-weight="bold" font-family="sans-serif">DispatcherServlet Request Processing Pipeline</text>
+
+      <!-- Client -->
+      <rect x="20" y="220" width="90" height="60" rx="8" fill="#1a1a4a" stroke="#7c83fd" stroke-width="2"/>
+      <text x="65" y="247" text-anchor="middle" fill="#aaaaff" font-size="11" font-weight="bold" font-family="sans-serif">HTTP</text>
+      <text x="65" y="265" text-anchor="middle" fill="#aaaaff" font-size="11" font-weight="bold" font-family="sans-serif">Client</text>
+
+      <!-- DispatcherServlet -->
+      <rect x="140" y="40" width="130" height="480" rx="10" fill="#1e1e42" stroke="#7c83fd" stroke-width="2.5"/>
+      <text x="205" y="78" text-anchor="middle" fill="#7c83fd" font-size="12" font-weight="bold" font-family="sans-serif">Dispatcher</text>
+      <text x="205" y="96" text-anchor="middle" fill="#7c83fd" font-size="12" font-weight="bold" font-family="sans-serif">Servlet</text>
+      <line x1="150" y1="108" x2="260" y2="108" stroke="#3a3a6a" stroke-width="1"/>
+      <text x="205" y="130" text-anchor="middle" fill="#8888cc" font-size="10" font-family="sans-serif">service()</text>
+      <text x="205" y="148" text-anchor="middle" fill="#8888cc" font-size="10" font-family="sans-serif">doDispatch()</text>
+      <text x="205" y="170" text-anchor="middle" fill="#8888cc" font-size="10" font-family="sans-serif">checkMultipart()</text>
+      <text x="205" y="188" text-anchor="middle" fill="#8888cc" font-size="10" font-family="sans-serif">getHandler()</text>
+      <text x="205" y="208" text-anchor="middle" fill="#8888cc" font-size="10" font-family="sans-serif">getHandlerAdapter()</text>
+      <text x="205" y="228" text-anchor="middle" fill="#8888cc" font-size="10" font-family="sans-serif">applyPreHandle()</text>
+      <text x="205" y="248" text-anchor="middle" fill="#8888cc" font-size="10" font-family="sans-serif">handle()</text>
+      <text x="205" y="268" text-anchor="middle" fill="#8888cc" font-size="10" font-family="sans-serif">applyPostHandle()</text>
+      <text x="205" y="288" text-anchor="middle" fill="#8888cc" font-size="10" font-family="sans-serif">processDispatch</text>
+      <text x="205" y="306" text-anchor="middle" fill="#8888cc" font-size="10" font-family="sans-serif">Result()</text>
+      <text x="205" y="326" text-anchor="middle" fill="#8888cc" font-size="10" font-family="sans-serif">render()</text>
+      <text x="205" y="346" text-anchor="middle" fill="#8888cc" font-size="10" font-family="sans-serif">afterCompletion()</text>
+
+      <!-- HandlerMapping -->
+      <rect x="310" y="50" width="150" height="80" rx="8" fill="#1a2a4a" stroke="#5599ee" stroke-width="1.5"/>
+      <text x="385" y="76" text-anchor="middle" fill="#aad0ff" font-size="11" font-weight="bold" font-family="sans-serif">Handler</text>
+      <text x="385" y="94" text-anchor="middle" fill="#aad0ff" font-size="11" font-weight="bold" font-family="sans-serif">Mapping</text>
+      <text x="385" y="116" text-anchor="middle" fill="#8899cc" font-size="9" font-family="sans-serif">RequestMapping / RouterFunction</text>
+
+      <!-- HandlerInterceptors -->
+      <rect x="310" y="155" width="150" height="80" rx="8" fill="#1a3a2a" stroke="#44aa66" stroke-width="1.5"/>
+      <text x="385" y="181" text-anchor="middle" fill="#aaffd0" font-size="11" font-weight="bold" font-family="sans-serif">Handler</text>
+      <text x="385" y="199" text-anchor="middle" fill="#aaffd0" font-size="11" font-weight="bold" font-family="sans-serif">Interceptors</text>
+      <text x="385" y="221" text-anchor="middle" fill="#80aa90" font-size="9" font-family="sans-serif">pre/post/afterCompletion</text>
+
+      <!-- HandlerAdapter -->
+      <rect x="310" y="260" width="150" height="80" rx="8" fill="#3a2a1a" stroke="#cc8844" stroke-width="1.5"/>
+      <text x="385" y="286" text-anchor="middle" fill="#ffd0aa" font-size="11" font-weight="bold" font-family="sans-serif">Handler</text>
+      <text x="385" y="304" text-anchor="middle" fill="#ffd0aa" font-size="11" font-weight="bold" font-family="sans-serif">Adapter</text>
+      <text x="385" y="326" text-anchor="middle" fill="#aaa090" font-size="9" font-family="sans-serif">RequestMappingHandlerAdapter</text>
+
+      <!-- Controller -->
+      <rect x="500" y="220" width="150" height="120" rx="8" fill="#1a1a4a" stroke="#9966ff" stroke-width="2"/>
+      <text x="575" y="252" text-anchor="middle" fill="#ddaaff" font-size="12" font-weight="bold" font-family="sans-serif">@RestController</text>
+      <text x="575" y="272" text-anchor="middle" fill="#ddaaff" font-size="12" font-weight="bold" font-family="sans-serif">/ @Controller</text>
+      <line x1="510" y1="284" x2="640" y2="284" stroke="#3a2a6a" stroke-width="1"/>
+      <text x="575" y="302" text-anchor="middle" fill="#aa88cc" font-size="10" font-family="sans-serif">ArgumentResolvers</text>
+      <text x="575" y="320" text-anchor="middle" fill="#aa88cc" font-size="10" font-family="sans-serif">MessageConverters</text>
+      <text x="575" y="338" text-anchor="middle" fill="#aa88cc" font-size="10" font-family="sans-serif">ReturnValueHandlers</text>
+
+      <!-- ViewResolver -->
+      <rect x="310" y="365" width="150" height="80" rx="8" fill="#3a1a3a" stroke="#cc44cc" stroke-width="1.5"/>
+      <text x="385" y="391" text-anchor="middle" fill="#ffaaff" font-size="11" font-weight="bold" font-family="sans-serif">View</text>
+      <text x="385" y="409" text-anchor="middle" fill="#ffaaff" font-size="11" font-weight="bold" font-family="sans-serif">Resolver</text>
+      <text x="385" y="431" text-anchor="middle" fill="#aa88aa" font-size="9" font-family="sans-serif">Thymeleaf / JSON / etc.</text>
+
+      <!-- ExceptionHandlerExceptionResolver -->
+      <rect x="500" y="380" width="150" height="80" rx="8" fill="#3a1a1a" stroke="#cc4444" stroke-width="1.5"/>
+      <text x="575" y="406" text-anchor="middle" fill="#ffaaaa" font-size="11" font-weight="bold" font-family="sans-serif">Exception</text>
+      <text x="575" y="424" text-anchor="middle" fill="#ffaaaa" font-size="11" font-weight="bold" font-family="sans-serif">Resolver</text>
+      <text x="575" y="446" text-anchor="middle" fill="#aa8888" font-size="9" font-family="sans-serif">@ExceptionHandler / RFC 7807</text>
+
+      <!-- MessageConverters detail -->
+      <rect x="690" y="180" width="250" height="200" rx="8" fill="#12122a" stroke="#6644aa" stroke-width="1.5"/>
+      <text x="815" y="204" text-anchor="middle" fill="#bb99ff" font-size="11" font-weight="bold" font-family="sans-serif">HttpMessageConverters</text>
+      <line x1="700" y1="212" x2="930" y2="212" stroke="#2a2a4a" stroke-width="1"/>
+      <text x="815" y="232" text-anchor="middle" fill="#9977cc" font-size="10" font-family="sans-serif">MappingJackson2HttpMessageConverter</text>
+      <text x="815" y="250" text-anchor="middle" fill="#9977cc" font-size="10" font-family="sans-serif">StringHttpMessageConverter</text>
+      <text x="815" y="268" text-anchor="middle" fill="#9977cc" font-size="10" font-family="sans-serif">ByteArrayHttpMessageConverter</text>
+      <text x="815" y="286" text-anchor="middle" fill="#9977cc" font-size="10" font-family="sans-serif">ResourceHttpMessageConverter</text>
+      <text x="815" y="304" text-anchor="middle" fill="#9977cc" font-size="10" font-family="sans-serif">FormHttpMessageConverter</text>
+      <text x="815" y="322" text-anchor="middle" fill="#9977cc" font-size="10" font-family="sans-serif">ProtobufHttpMessageConverter</text>
+      <text x="815" y="342" text-anchor="middle" fill="#7755aa" font-size="9" font-family="sans-serif" font-style="italic">Content-Type negotiation via Accept header</text>
+      <text x="815" y="362" text-anchor="middle" fill="#7755aa" font-size="9" font-family="sans-serif" font-style="italic">canRead() / canWrite() per converter</text>
+
+      <!-- Arrows: Client → DS (request) -->
+      <line x1="110" y1="250" x2="140" y2="250" stroke="#7c83fd" stroke-width="2" marker-end="url(#arr-mvc)"/>
+      <text x="125" y="244" text-anchor="middle" fill="#7c83fd" font-size="9" font-family="sans-serif">REQ</text>
+
+      <!-- DS → HandlerMapping -->
+      <line x1="270" y1="140" x2="310" y2="100" stroke="#5599ee" stroke-width="1.5" marker-end="url(#arr-mvc)"/>
+      <!-- DS → Interceptors -->
+      <line x1="270" y1="190" x2="310" y2="195" stroke="#44aa66" stroke-width="1.5" marker-end="url(#arr-mvc)"/>
+      <!-- DS → HandlerAdapter -->
+      <line x1="270" y1="250" x2="310" y2="300" stroke="#cc8844" stroke-width="1.5" marker-end="url(#arr-mvc)"/>
+      <!-- HandlerAdapter → Controller -->
+      <line x1="460" y1="300" x2="500" y2="280" stroke="#9966ff" stroke-width="1.5" marker-end="url(#arr-mvc)"/>
+      <!-- Controller → MessageConverters -->
+      <line x1="650" y1="280" x2="690" y2="280" stroke="#6644aa" stroke-width="1.5" marker-end="url(#arr-mvc)"/>
+      <!-- DS → ViewResolver -->
+      <line x1="270" y1="310" x2="310" y2="400" stroke="#cc44cc" stroke-width="1.5" marker-end="url(#arr-mvc)"/>
+      <!-- DS → ExceptionResolver -->
+      <line x1="270" y1="340" x2="500" y2="420" stroke="#cc4444" stroke-width="1.5" marker-end="url(#arr-mvc)"/>
+
+      <!-- Return arrow: DS → Client (response) -->
+      <line x1="140" y1="270" x2="110" y2="270" stroke="#43e97b" stroke-width="2" marker-end="url(#arr-mvc-ret)"/>
+      <text x="125" y="287" text-anchor="middle" fill="#43e97b" font-size="9" font-family="sans-serif">RESP</text>
+
+      <!-- Labels -->
+      <text x="480" y="525" text-anchor="middle" fill="#555577" font-size="10" font-family="sans-serif" font-style="italic">Content negotiation: DispatcherServlet consults HandlerMapping → Interceptors(pre) → HandlerAdapter → Controller → ReturnValueHandler → MessageConverter → Interceptors(post) → ExceptionResolver → ViewResolver → render → afterCompletion</text>
+    </svg>
+  </div>
+
+  <h4>@RestController vs @Controller</h4>
+  <div class="code-block">
+    <div class="code-label">Java — Full REST controller with argument resolution</div>
+    <pre>
+@RestController                              // = @Controller + @ResponseBody
+@RequestMapping("/api/v1/orders")
+@Validated
+public class OrderController {
+
+    private final OrderService orderService;
+
+    public OrderController(OrderService orderService) {
+        this.orderService = orderService;
+    }
+
+    // @PathVariable: from URI template
+    // @RequestParam: query string
+    // @RequestBody: deserialized via HttpMessageConverter (Jackson)
+    // @RequestHeader: HTTP header
+    // @CookieValue: cookie
+    // Pageable: Spring Data pagination (special ArgumentResolver)
+    // Principal: security context principal
+    @GetMapping("/{id}")
+    public ResponseEntity&lt;OrderDTO> getOrder(
+            @PathVariable @Positive Long id,
+            @RequestHeader(value = "X-Correlation-Id", required = false) String correlationId,
+            Principal principal) {
+        return orderService.findById(id)
+            .map(o -> ResponseEntity.ok()
+                .header("X-Correlation-Id", correlationId)
+                .body(o))
+            .orElseThrow(() -> new OrderNotFoundException(id));
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public OrderDTO createOrder(
+            @RequestBody @Valid CreateOrderRequest request,
+            UriComponentsBuilder ucb) {
+        // UriComponentsBuilder injected by MVC for Location header building
+        return orderService.create(request);
+    }
+
+    @GetMapping
+    public Page&lt;OrderDTO> listOrders(
+            @PageableDefault(size = 20, sort = "createdAt",
+                             direction = Sort.Direction.DESC) Pageable pageable,
+            @RequestParam(required = false) OrderStatus status) {
+        return orderService.findAll(status, pageable);
+    }
+
+    // Global exception handler via @ControllerAdvice:
+    // @ExceptionHandler(OrderNotFoundException.class)
+    // → ProblemDetail (RFC 7807) auto-translated in Spring 6+
+}
+    </pre>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- SECTION 6: Spring Data JPA                                   -->
+  <!-- ============================================================ -->
+  <h3>6. Spring Data JPA: Repositories, Transactions &amp; Performance</h3>
+
+  <h4>Repository Abstraction Hierarchy</h4>
+  <div class="code-block">
+    <div class="code-label">Java — Repository hierarchy and custom queries</div>
+    <pre>
+// Repository (marker) → CrudRepository → PagingAndSortingRepository → JpaRepository
+
+@Repository
+public interface OrderRepository extends JpaRepository&lt;Order, Long>,
+                                         JpaSpecificationExecutor&lt;Order> {
+
+    // 1. Derived query methods — Spring Data parses method name:
+    List&lt;Order> findByStatusAndCustomerIdOrderByCreatedAtDesc(
+            OrderStatus status, Long customerId);
+
+    // 2. @Query with JPQL — entity-level, DB-agnostic:
+    @Query("SELECT o FROM Order o JOIN FETCH o.items WHERE o.customer.id = :customerId AND o.status = :status")
+    List&lt;Order> findOrdersWithItems(
+            @Param("customerId") Long customerId,
+            @Param("status") OrderStatus status);
+
+    // 3. Native SQL when needed:
+    @Query(value = "SELECT * FROM orders WHERE total_amount > :threshold LIMIT :limit",
+           nativeQuery = true)
+    List&lt;Order> findHighValueOrders(
+            @Param("threshold") BigDecimal threshold,
+            @Param("limit") int limit);
+
+    // 4. Projections — avoid loading full entities:
+    @Query("SELECT o.id AS id, o.status AS status, o.totalAmount AS totalAmount FROM Order o WHERE o.id = :id")
+    Optional&lt;OrderSummary> findSummaryById(@Param("id") Long id);
+
+    // 5. Modifying queries — must annotate:
+    @Modifying
+    @Query("UPDATE Order o SET o.status = :status WHERE o.id = :id")
+    int updateStatus(@Param("id") Long id, @Param("status") OrderStatus status);
+
+    // 6. Specification for dynamic queries:
+    // orderRepository.findAll(Specification.where(hasStatus(PENDING)).and(olderThan(7, DAYS)));
+}
+    </pre>
+  </div>
+
+  <h4>@Transactional — Propagation Types</h4>
+
+  <table class="comparison-table">
+    <thead>
+      <tr>
+        <th>Propagation</th>
+        <th>Behavior when no TX exists</th>
+        <th>Behavior when TX exists</th>
+        <th>Use Case</th>
+        <th>Risk</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>REQUIRED</strong> (default)</td>
+        <td>Creates new transaction</td>
+        <td>Joins existing transaction</td>
+        <td>Most service methods</td>
+        <td>Inner rollback marks outer TX for rollback-only (surprise rollback)</td>
+      </tr>
+      <tr>
+        <td><strong>REQUIRES_NEW</strong></td>
+        <td>Creates new transaction</td>
+        <td>Suspends outer TX, creates new independent TX</td>
+        <td>Audit logging, independent operations that must commit regardless</td>
+        <td>Deadlock risk if inner TX locks rows needed by outer TX</td>
+      </tr>
+      <tr>
+        <td><strong>NESTED</strong></td>
+        <td>Creates new transaction</td>
+        <td>Creates savepoint within existing TX. Inner rollback rolls back to savepoint only</td>
+        <td>Partial rollback within a batch operation</td>
+        <td>Not all databases support savepoints. JPA/Hibernate support limited</td>
+      </tr>
+      <tr>
+        <td><strong>SUPPORTS</strong></td>
+        <td>Executes non-transactionally</td>
+        <td>Joins existing transaction</td>
+        <td>Read methods that can work with or without TX</td>
+        <td>Inconsistent behavior depending on caller context</td>
+      </tr>
+      <tr>
+        <td><strong>NOT_SUPPORTED</strong></td>
+        <td>Executes non-transactionally</td>
+        <td>Suspends outer TX, executes non-transactionally</td>
+        <td>Operations that must not run in TX (e.g., certain bulk inserts)</td>
+        <td>Suspended TX not committed — caller's work uncommitted during call</td>
+      </tr>
+      <tr>
+        <td><strong>NEVER</strong></td>
+        <td>Executes non-transactionally</td>
+        <td>Throws <code>IllegalTransactionStateException</code></td>
+        <td>Enforcing that method is never called transactionally</td>
+        <td>Hard failure if called in TX context accidentally</td>
+      </tr>
+      <tr>
+        <td><strong>MANDATORY</strong></td>
+        <td>Throws <code>IllegalTransactionStateException</code></td>
+        <td>Joins existing transaction</td>
+        <td>Internal methods that <em>require</em> a calling context to manage TX</td>
+        <td>Fails loudly if no active TX — good for enforcing discipline</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h4>Transaction Isolation Levels</h4>
+  <div class="code-block">
+    <div class="code-label">Java — @Transactional with isolation levels</div>
+    <pre>
+// Isolation levels and what they prevent:
+// READ_UNCOMMITTED  — allows dirty reads, non-repeatable reads, phantom reads
+// READ_COMMITTED    — prevents dirty reads; default in PostgreSQL, Oracle, SQL Server
+// REPEATABLE_READ   — prevents dirty + non-repeatable reads; default in MySQL InnoDB
+// SERIALIZABLE      — prevents all anomalies; highest isolation, lowest concurrency
+
+@Transactional(
+    propagation = Propagation.REQUIRED,
+    isolation = Isolation.REPEATABLE_READ,
+    readOnly = false,
+    timeout = 30,           // seconds before transaction times out
+    rollbackFor = {Exception.class},
+    noRollbackFor = {NotFoundException.class}
+)
+public Order processOrder(Long orderId) {
+    Order order = orderRepository.findById(orderId)
+        .orElseThrow(() -> new NotFoundException("Order not found: " + orderId));
+    // ... process
+    return orderRepository.save(order);
+}
+
+// readOnly=true optimization:
+// Hibernate skips dirty checking for all entities loaded in session
+// Some JDBC drivers/databases route to read replicas
+// Connection pool may use read-only connection
+@Transactional(readOnly = true)
+public List&lt;Order> findOrders(Long customerId) {
+    return orderRepository.findByCustomerId(customerId);
+}
+    </pre>
+  </div>
+
+  <div class="callout-warning">
+    <strong>Self-Invocation Pitfall (Most Common Interview Q):</strong> When a bean calls its own <code>@Transactional</code> method internally (e.g., <code>this.someMethod()</code>), the call bypasses the AOP proxy. The transaction interceptor is NOT invoked. The workaround options: (1) Inject <code>ApplicationContext</code> and get the proxy; (2) Use <code>AopContext.currentProxy()</code> (requires <code>exposeProxy=true</code>); (3) Extract the method into a separate Spring bean; (4) Use AspectJ weaving instead of Spring proxies (compile-time or load-time weaving).
+  </div>
+
+  <h4>N+1 Problem &amp; Lazy Loading Pitfalls</h4>
+  <div class="code-block">
+    <div class="code-label">Java — N+1 detection and fix</div>
+    <pre>
+// PROBLEM: LazyInitializationException — accessing lazy collection outside transaction
+@Entity
+public class Order {
+    @Id Long id;
+    @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
+    List&lt;OrderItem> items;  // LAZY by default for *ToMany
+}
+
+// Service:
+@Transactional(readOnly = true)
+public Order getOrder(Long id) {
+    return orderRepository.findById(id).orElseThrow();
+}
+
+// Controller (NO active transaction):
+Order order = orderService.getOrder(1L);
+order.getItems().size(); // ← LazyInitializationException! Session already closed.
+
+// FIX 1: JOIN FETCH in JPQL — loads in single query, eager for this call only
+@Query("SELECT o FROM Order o JOIN FETCH o.items WHERE o.id = :id")
+Optional&lt;Order> findByIdWithItems(@Param("id") Long id);
+
+// FIX 2: EntityGraph — declarative fetch plan
+@EntityGraph(attributePaths = {"items", "items.product"})
+Optional&lt;Order> findWithItemsById(Long id);
+
+// FIX 3: DTO projection — don't load full entity graph
+@Query("SELECT new com.example.OrderDTO(o.id, o.status, COUNT(i)) " +
+       "FROM Order o LEFT JOIN o.items i WHERE o.id = :id GROUP BY o.id, o.status")
+Optional&lt;OrderDTO> findOrderSummary(@Param("id") Long id);
+
+// N+1 detection: enable Hibernate statistics
+// spring.jpa.properties.hibernate.generate_statistics=true
+// Look for: session.factory.statistics (query count explodes with N+1)
+// Or use p6spy / datasource-proxy to log all SQL
+    </pre>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- SECTION 7: Spring Security                                   -->
+  <!-- ============================================================ -->
+  <h3>7. Spring Security: Filter Chain, JWT &amp; OAuth2</h3>
+
+  <!-- Security Filter Chain SVG -->
+  <div class="diagram-container">
+    <h4>Spring Security Filter Chain Architecture</h4>
+    <svg viewBox="0 0 960 700" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:960px;">
+      <defs>
+        <marker id="arr-sec" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 9 3.5, 0 7" fill="#fa8231"/>
+        </marker>
+        <marker id="arr-sec-blue" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 9 3.5, 0 7" fill="#7c83fd"/>
+        </marker>
+        <linearGradient id="sec-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" style="stop-color:#0e0e1e;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#1a1a2e;stop-opacity:1"/>
+        </linearGradient>
+      </defs>
+      <rect width="960" height="700" fill="url(#sec-bg)" rx="12"/>
+      <text x="480" y="30" text-anchor="middle" fill="#e0e0ff" font-size="14" font-weight="bold" font-family="sans-serif">Spring Security — SecurityFilterChain &amp; Authentication Flow</text>
+
+      <!-- HTTP Request -->
+      <rect x="20" y="50" width="90" height="52" rx="8" fill="#1a1a4a" stroke="#7c83fd" stroke-width="2"/>
+      <text x="65" y="72" text-anchor="middle" fill="#aaaaff" font-size="11" font-weight="bold" font-family="sans-serif">HTTP</text>
+      <text x="65" y="90" text-anchor="middle" fill="#aaaaff" font-size="11" font-weight="bold" font-family="sans-serif">Request</text>
+
+      <!-- DelegatingFilterProxy -->
+      <rect x="140" y="40" width="140" height="72" rx="8" fill="#1a1a3e" stroke="#5555aa" stroke-width="1.5"/>
+      <text x="210" y="67" text-anchor="middle" fill="#8888ff" font-size="11" font-weight="bold" font-family="sans-serif">Delegating</text>
+      <text x="210" y="83" text-anchor="middle" fill="#8888ff" font-size="11" font-weight="bold" font-family="sans-serif">FilterProxy</text>
+      <text x="210" y="102" text-anchor="middle" fill="#6666aa" font-size="9" font-family="sans-serif">(Servlet Filter)</text>
+
+      <!-- FilterChainProxy -->
+      <rect x="310" y="40" width="140" height="72" rx="8" fill="#1a1a3e" stroke="#7c83fd" stroke-width="2"/>
+      <text x="380" y="67" text-anchor="middle" fill="#aaaaff" font-size="11" font-weight="bold" font-family="sans-serif">FilterChain</text>
+      <text x="380" y="83" text-anchor="middle" fill="#aaaaff" font-size="11" font-weight="bold" font-family="sans-serif">Proxy</text>
+      <text x="380" y="102" text-anchor="middle" fill="#6666cc" font-size="9" font-family="sans-serif">springSecurityFilterChain bean</text>
+
+      <!-- SecurityFilterChain label -->
+      <rect x="480" y="25" width="460" height="660" rx="12" fill="#100a22" stroke="#7c83fd" stroke-width="2" stroke-dasharray="6,3"/>
+      <text x="710" y="46" text-anchor="middle" fill="#7c83fd" font-size="11" font-weight="bold" font-family="sans-serif">SecurityFilterChain (ordered, RequestMatcher-matched)</text>
+
+      <!-- Individual Filters (ordered) -->
+      <rect x="500" y="60" width="420" height="42" rx="6" fill="#1e1e44" stroke="#5555cc" stroke-width="1"/>
+      <text x="570" y="81" fill="#aaaaff" font-size="10" font-weight="bold" font-family="sans-serif">① DisableEncodeUrlFilter</text>
+      <text x="790" y="81" fill="#6666aa" font-size="9" font-family="sans-serif">Prevents session ID in URL</text>
+
+      <rect x="500" y="110" width="420" height="42" rx="6" fill="#1e1e44" stroke="#5555cc" stroke-width="1"/>
+      <text x="570" y="131" fill="#aaaaff" font-size="10" font-weight="bold" font-family="sans-serif">② WebAsyncManagerIntegrationFilter</text>
+      <text x="790" y="131" fill="#6666aa" font-size="9" font-family="sans-serif">SecurityContext propagation to async</text>
+
+      <rect x="500" y="160" width="420" height="42" rx="6" fill="#1e2a2e" stroke="#4488aa" stroke-width="1"/>
+      <text x="570" y="181" fill="#aad4ff" font-size="10" font-weight="bold" font-family="sans-serif">③ SecurityContextHolderFilter</text>
+      <text x="790" y="181" fill="#5588aa" font-size="9" font-family="sans-serif">Load/save SecurityContext per request</text>
+
+      <rect x="500" y="210" width="420" height="42" rx="6" fill="#1e2a2e" stroke="#4488aa" stroke-width="1"/>
+      <text x="570" y="231" fill="#aad4ff" font-size="10" font-weight="bold" font-family="sans-serif">④ HeaderWriterFilter</text>
+      <text x="790" y="231" fill="#5588aa" font-size="9" font-family="sans-serif">X-XSS-Protection, X-Frame-Options, HSTS</text>
+
+      <rect x="500" y="260" width="420" height="42" rx="6" fill="#2a1e2a" stroke="#8844aa" stroke-width="1"/>
+      <text x="570" y="281" fill="#ddaaff" font-size="10" font-weight="bold" font-family="sans-serif">⑤ CsrfFilter</text>
+      <text x="790" y="281" fill="#885588" font-size="9" font-family="sans-serif">CSRF token validation (disable for REST APIs)</text>
+
+      <rect x="500" y="310" width="420" height="42" rx="6" fill="#1e2a1e" stroke="#44aa66" stroke-width="1.5"/>
+      <text x="570" y="331" fill="#aaffcc" font-size="10" font-weight="bold" font-family="sans-serif">⑥ LogoutFilter</text>
+      <text x="790" y="331" fill="#558855" font-size="9" font-family="sans-serif">Handles /logout, clears context</text>
+
+      <rect x="500" y="360" width="420" height="42" rx="6" fill="#2a1e1e" stroke="#cc6644" stroke-width="2"/>
+      <text x="570" y="381" fill="#ffccaa" font-size="10" font-weight="bold" font-family="sans-serif">⑦ UsernamePasswordAuthenticationFilter</text>
+      <text x="790" y="381" fill="#885544" font-size="9" font-family="sans-serif">Form login — calls AuthenticationManager</text>
+
+      <rect x="500" y="410" width="420" height="42" rx="6" fill="#2a1e1e" stroke="#cc8844" stroke-width="2"/>
+      <text x="570" y="431" fill="#ffddaa" font-size="10" font-weight="bold" font-family="sans-serif">⑧ BearerTokenAuthenticationFilter</text>
+      <text x="790" y="431" fill="#886644" font-size="9" font-family="sans-serif">OAuth2 Resource Server — JWT validation</text>
+
+      <rect x="500" y="460" width="420" height="42" rx="6" fill="#1e2a1e" stroke="#6688aa" stroke-width="1"/>
+      <text x="570" y="481" fill="#aaccff" font-size="10" font-weight="bold" font-family="sans-serif">⑨ RequestCacheAwareFilter</text>
+      <text x="790" y="481" fill="#446688" font-size="9" font-family="sans-serif">Restore cached request after auth redirect</text>
+
+      <rect x="500" y="510" width="420" height="42" rx="6" fill="#1e1e2a" stroke="#5566cc" stroke-width="1"/>
+      <text x="570" y="531" fill="#aaaaff" font-size="10" font-weight="bold" font-family="sans-serif">⑩ SecurityContextHolderAwareRequestFilter</text>
+      <text x="790" y="531" fill="#4455aa" font-size="9" font-family="sans-serif">HttpServletRequest security methods</text>
+
+      <rect x="500" y="560" width="420" height="42" rx="6" fill="#2a2a1e" stroke="#aabb44" stroke-width="2"/>
+      <text x="570" y="581" fill="#eeeebb" font-size="10" font-weight="bold" font-family="sans-serif">⑪ AnonymousAuthenticationFilter</text>
+      <text x="790" y="581" fill="#888844" font-size="9" font-family="sans-serif">Set anonymous auth if no auth present</text>
+
+      <rect x="500" y="610" width="420" height="42" rx="6" fill="#2a1a1a" stroke="#dd4444" stroke-width="2.5"/>
+      <text x="570" y="631" fill="#ff9999" font-size="10" font-weight="bold" font-family="sans-serif">⑫ AuthorizationFilter (replaces FilterSecurityInterceptor)</text>
+      <text x="790" y="631" fill="#aa4444" font-size="9" font-family="sans-serif">Access decision — SecurityMetadataSource</text>
+
+      <!-- Arrows -->
+      <line x1="110" y1="76" x2="140" y2="76" stroke="#7c83fd" stroke-width="2" marker-end="url(#arr-sec-blue)"/>
+      <line x1="280" y1="76" x2="310" y2="76" stroke="#7c83fd" stroke-width="2" marker-end="url(#arr-sec-blue)"/>
+      <line x1="450" y1="76" x2="500" y2="81" stroke="#fa8231" stroke-width="2" marker-end="url(#arr-sec)"/>
+
+      <!-- Vertical flow arrows inside chain -->
+      <line x1="710" y1="102" x2="710" y2="110" stroke="#7c83fd" stroke-width="1.2" marker-end="url(#arr-sec-blue)"/>
+      <line x1="710" y1="152" x2="710" y2="160" stroke="#7c83fd" stroke-width="1.2" marker-end="url(#arr-sec-blue)"/>
+      <line x1="710" y1="202" x2="710" y2="210" stroke="#7c83fd" stroke-width="1.2" marker-end="url(#arr-sec-blue)"/>
+      <line x1="710" y1="252" x2="710" y2="260" stroke="#7c83fd" stroke-width="1.2" marker-end="url(#arr-sec-blue)"/>
+      <line x1="710" y1="302" x2="710" y2="310" stroke="#7c83fd" stroke-width="1.2" marker-end="url(#arr-sec-blue)"/>
+      <line x1="710" y1="352" x2="710" y2="360" stroke="#7c83fd" stroke-width="1.2" marker-end="url(#arr-sec-blue)"/>
+      <line x1="710" y1="402" x2="710" y2="410" stroke="#7c83fd" stroke-width="1.2" marker-end="url(#arr-sec-blue)"/>
+      <line x1="710" y1="452" x2="710" y2="460" stroke="#7c83fd" stroke-width="1.2" marker-end="url(#arr-sec-blue)"/>
+      <line x1="710" y1="502" x2="710" y2="510" stroke="#7c83fd" stroke-width="1.2" marker-end="url(#arr-sec-blue)"/>
+      <line x1="710" y1="552" x2="710" y2="560" stroke="#7c83fd" stroke-width="1.2" marker-end="url(#arr-sec-blue)"/>
+      <line x1="710" y1="602" x2="710" y2="610" stroke="#7c83fd" stroke-width="1.2" marker-end="url(#arr-sec-blue)"/>
+
+      <text x="480" y="672" text-anchor="middle" fill="#444466" font-size="9" font-family="sans-serif" font-style="italic">Filters execute in ORDER. Each filter calls chain.doFilter() to proceed or writes response to stop. AuthorizationFilter is last before servlet dispatch.</text>
+    </svg>
+  </div>
+
+  <h4>SecurityFilterChain Configuration</h4>
+  <div class="code-block">
+    <div class="code-label">Java — Modern Spring Security 6 configuration (SecurityFilterChain DSL)</div>
+    <pre>
+@Configuration
+@EnableWebSecurity
+@EnableMethodSecurity(prePostEnabled = true, securedEnabled = true)
+public class SecurityConfig {
+
+    @Bean
+    public SecurityFilterChain apiFilterChain(HttpSecurity http,
+            JwtDecoder jwtDecoder) throws Exception {
+        return http
+            .securityMatcher("/api/**")          // applies only to /api/** paths
+            .csrf(AbstractHttpConfigurer::disable) // stateless REST — CSRF not needed
+            .sessionManagement(session ->
+                session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .authorizeHttpRequests(auth -> auth
+                .requestMatchers("/api/auth/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/products/**").hasRole("USER")
+                .requestMatchers("/api/admin/**").hasAuthority("SCOPE_admin")
+                .anyRequest().authenticated())
+            .oauth2ResourceServer(oauth2 ->
+                oauth2.jwt(jwt -> jwt.decoder(jwtDecoder)))
+            .exceptionHandling(ex -> ex
+                .authenticationEntryPoint(new BearerTokenAuthenticationEntryPoint())
+                .accessDeniedHandler(new BearerTokenAccessDeniedHandler()))
+            .build();
+    }
+
+    @Bean
+    public JwtDecoder jwtDecoder(JwtProperties props) {
+        // RSA public key validation:
+        return NimbusJwtDecoder
+            .withPublicKey(props.getPublicKey())
+            .signatureAlgorithm(SignatureAlgorithm.RS256)
+            .build();
+    }
+
+    // Method-level security:
+    // @PreAuthorize("hasRole('ADMIN') or #userId == authentication.principal.id")
+    // @PostAuthorize("returnObject.userId == authentication.name")
+    // @PreFilter, @PostFilter for collections
+    // @Secured("ROLE_ADMIN")  — simpler, no SpEL
+}
+    </pre>
+  </div>
+
+  <!-- OAuth2 Authorization Code Flow SVG -->
+  <div class="diagram-container">
+    <h4>OAuth2 Authorization Code Flow (with PKCE)</h4>
+    <svg viewBox="0 0 960 640" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:960px;">
+      <defs>
+        <marker id="arr-oauth" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 9 3.5, 0 7" fill="#fa8231"/>
+        </marker>
+        <linearGradient id="oauth-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" style="stop-color:#0a0a1a;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#18183a;stop-opacity:1"/>
+        </linearGradient>
+      </defs>
+      <rect width="960" height="640" fill="url(#oauth-bg)" rx="12"/>
+      <text x="480" y="28" text-anchor="middle" fill="#e0e0ff" font-size="14" font-weight="bold" font-family="sans-serif">OAuth2 Authorization Code Flow with PKCE</text>
+
+      <!-- Actors -->
+      <rect x="30" y="55" width="120" height="52" rx="8" fill="#1a1a4a" stroke="#7c83fd" stroke-width="2"/>
+      <text x="90" y="78" text-anchor="middle" fill="#aaaaff" font-size="12" font-weight="bold" font-family="sans-serif">User Agent</text>
+      <text x="90" y="96" text-anchor="middle" fill="#8888cc" font-size="10" font-family="sans-serif">(Browser / App)</text>
+
+      <rect x="240" y="55" width="140" height="52" rx="8" fill="#1a3a1a" stroke="#43e97b" stroke-width="2"/>
+      <text x="310" y="78" text-anchor="middle" fill="#aaffcc" font-size="12" font-weight="bold" font-family="sans-serif">Client App</text>
+      <text x="310" y="96" text-anchor="middle" fill="#80aa80" font-size="10" font-family="sans-serif">(Spring Boot App)</text>
+
+      <rect x="470" y="55" width="140" height="52" rx="8" fill="#2a1a3a" stroke="#cc66ff" stroke-width="2"/>
+      <text x="540" y="78" text-anchor="middle" fill="#ddaaff" font-size="12" font-weight="bold" font-family="sans-serif">Authorization</text>
+      <text x="540" y="96" text-anchor="middle" fill="#aa88cc" font-size="10" font-family="sans-serif">Server (Keycloak)</text>
+
+      <rect x="700" y="55" width="140" height="52" rx="8" fill="#2a1a1a" stroke="#ff6b6b" stroke-width="2"/>
+      <text x="770" y="78" text-anchor="middle" fill="#ffaaaa" font-size="12" font-weight="bold" font-family="sans-serif">Resource</text>
+      <text x="770" y="96" text-anchor="middle" fill="#cc8888" font-size="10" font-family="sans-serif">Server (API)</text>
+
+      <!-- Vertical lifelines -->
+      <line x1="90" y1="107" x2="90" y2="600" stroke="#3a3a6a" stroke-width="1" stroke-dasharray="4,4"/>
+      <line x1="310" y1="107" x2="310" y2="600" stroke="#3a6a3a" stroke-width="1" stroke-dasharray="4,4"/>
+      <line x1="540" y1="107" x2="540" y2="600" stroke="#6a3a8a" stroke-width="1" stroke-dasharray="4,4"/>
+      <line x1="770" y1="107" x2="770" y2="600" stroke="#6a3a3a" stroke-width="1" stroke-dasharray="4,4"/>
+
+      <!-- Step 1: User clicks login -->
+      <line x1="90" y1="140" x2="305" y2="140" stroke="#fa8231" stroke-width="1.5" marker-end="url(#arr-oauth)"/>
+      <text x="200" y="133" text-anchor="middle" fill="#fa8231" font-size="10" font-family="sans-serif">① Login request</text>
+
+      <!-- Step 2: Client generates code_verifier + code_challenge (PKCE) -->
+      <rect x="250" y="152" width="120" height="30" rx="4" fill="#1a3a1a" stroke="#43e97b" stroke-width="1"/>
+      <text x="310" y="172" text-anchor="middle" fill="#80cc80" font-size="9" font-family="sans-serif">Generate PKCE verifier/challenge</text>
+
+      <!-- Step 3: Redirect to Auth Server -->
+      <line x1="310" y1="195" x2="535" y2="195" stroke="#fa8231" stroke-width="1.5" marker-end="url(#arr-oauth)"/>
+      <text x="422" y="188" text-anchor="middle" fill="#fa8231" font-size="10" font-family="sans-serif">② Redirect: /authorize?client_id&amp;code_challenge&amp;scope</text>
+
+      <!-- Step 4: Auth Server shows login form -->
+      <line x1="540" y1="215" x2="95" y2="215" stroke="#cc66ff" stroke-width="1.5" marker-end="url(#arr-oauth)"/>
+      <text x="318" y="208" text-anchor="middle" fill="#cc66ff" font-size="10" font-family="sans-serif">③ Display login form</text>
+
+      <!-- Step 5: User submits credentials -->
+      <line x1="90" y1="250" x2="535" y2="250" stroke="#fa8231" stroke-width="1.5" marker-end="url(#arr-oauth)"/>
+      <text x="310" y="243" text-anchor="middle" fill="#fa8231" font-size="10" font-family="sans-serif">④ POST credentials (username + password)</text>
+
+      <!-- Step 6: Auth server validates and issues code -->
+      <rect x="470" y="262" width="140" height="30" rx="4" fill="#2a1a3a" stroke="#cc66ff" stroke-width="1"/>
+      <text x="540" y="282" text-anchor="middle" fill="#cc99ff" font-size="9" font-family="sans-serif">Authenticate + Generate auth_code</text>
+
+      <!-- Step 7: Redirect with code to callback URI -->
+      <line x1="540" y1="305" x2="95" y2="305" stroke="#cc66ff" stroke-width="1.5" marker-end="url(#arr-oauth)"/>
+      <text x="318" y="298" text-anchor="middle" fill="#cc66ff" font-size="10" font-family="sans-serif">⑤ Redirect: /callback?code=AUTH_CODE</text>
+
+      <!-- Step 8: Browser follows redirect to client -->
+      <line x1="90" y1="330" x2="305" y2="330" stroke="#fa8231" stroke-width="1.5" marker-end="url(#arr-oauth)"/>
+      <text x="200" y="323" text-anchor="middle" fill="#fa8231" font-size="10" font-family="sans-serif">⑥ GET /callback?code=...</text>
+
+      <!-- Step 9: Client exchanges code for tokens -->
+      <line x1="310" y1="360" x2="535" y2="360" stroke="#43e97b" stroke-width="1.5" marker-end="url(#arr-oauth)"/>
+      <text x="422" y="350" text-anchor="middle" fill="#43e97b" font-size="10" font-family="sans-serif">⑦ POST /token: code + code_verifier + client_secret</text>
+
+      <!-- Step 10: Auth server validates and returns tokens -->
+      <rect x="470" y="372" width="140" height="30" rx="4" fill="#2a1a3a" stroke="#cc66ff" stroke-width="1"/>
+      <text x="540" y="392" text-anchor="middle" fill="#cc99ff" font-size="9" font-family="sans-serif">Verify PKCE, issue tokens</text>
+
+      <line x1="540" y1="415" x2="315" y2="415" stroke="#cc66ff" stroke-width="1.5" marker-end="url(#arr-oauth)"/>
+      <text x="422" y="408" text-anchor="middle" fill="#cc66ff" font-size="10" font-family="sans-serif">⑧ access_token + id_token + refresh_token</text>
+
+      <!-- Step 11: Client stores tokens, redirects user -->
+      <rect x="250" y="427" width="120" height="28" rx="4" fill="#1a3a1a" stroke="#43e97b" stroke-width="1"/>
+      <text x="310" y="445" text-anchor="middle" fill="#80cc80" font-size="9" font-family="sans-serif">Store tokens in session/cookie</text>
+
+      <line x1="310" y1="467" x2="95" y2="467" stroke="#43e97b" stroke-width="1.5" marker-end="url(#arr-oauth)"/>
+      <text x="200" y="460" text-anchor="middle" fill="#43e97b" font-size="10" font-family="sans-serif">⑨ Redirect user to app (logged in)</text>
+
+      <!-- Step 12: Access resource with token -->
+      <line x1="90" y1="495" x2="305" y2="495" stroke="#fa8231" stroke-width="1.5" marker-end="url(#arr-oauth)"/>
+      <text x="200" y="488" text-anchor="middle" fill="#fa8231" font-size="10" font-family="sans-serif">⑩ API request</text>
+
+      <line x1="310" y1="510" x2="765" y2="510" stroke="#fa8231" stroke-width="1.5" marker-end="url(#arr-oauth)"/>
+      <text x="540" y="503" text-anchor="middle" fill="#fa8231" font-size="10" font-family="sans-serif">⑪ GET /api/resource Authorization: Bearer access_token</text>
+
+      <!-- Step 13: Resource server validates JWT -->
+      <rect x="700" y="522" width="140" height="28" rx="4" fill="#2a1a1a" stroke="#ff6b6b" stroke-width="1"/>
+      <text x="770" y="541" text-anchor="middle" fill="#ffaaaa" font-size="9" font-family="sans-serif">Validate JWT signature + claims</text>
+
+      <line x1="770" y1="562" x2="315" y2="562" stroke="#ff6b6b" stroke-width="1.5" marker-end="url(#arr-oauth)"/>
+      <text x="540" y="555" text-anchor="middle" fill="#ff6b6b" font-size="10" font-family="sans-serif">⑫ 200 OK — Protected resource response</text>
+
+      <text x="480" y="608" text-anchor="middle" fill="#444466" font-size="9" font-family="sans-serif" font-style="italic">PKCE (RFC 7636): code_verifier = random string; code_challenge = BASE64URL(SHA256(code_verifier)); Auth server verifies challenge on token exchange — prevents code interception attacks</text>
+    </svg>
+  </div>
+
+  <h4>JWT Validation in Spring Security</h4>
+  <div class="code-block">
+    <div class="code-label">Java — Custom JWT Authentication Filter</div>
+    <pre>
+@Component
+public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    private final JwtDecoder jwtDecoder;
+    private final UserDetailsService userDetailsService;
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request,
+            HttpServletResponse response, FilterChain filterChain)
+            throws ServletException, IOException {
+
+        String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
+        if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        String token = authHeader.substring(7);
+        try {
+            Jwt jwt = jwtDecoder.decode(token);  // Validates signature + expiry
+
+            String username = jwt.getSubject();
+            List&lt;String> roles = jwt.getClaimAsStringList("roles");
+
+            List&lt;GrantedAuthority> authorities = roles.stream()
+                .map(r -> new SimpleGrantedAuthority("ROLE_" + r))
+                .collect(Collectors.toList());
+
+            JwtAuthenticationToken authToken =
+                new JwtAuthenticationToken(jwt, authorities, username);
+            authToken.setDetails(
+                new WebAuthenticationDetailsSource().buildDetails(request));
+
+            SecurityContextHolder.getContext()
+                .setAuthentication(authToken);
+
+        } catch (JwtException ex) {
+            // Invalid token — do not set auth, let request proceed unauthenticated
+            // AuthorizationFilter will reject with 401
+            log.warn("Invalid JWT: {}", ex.getMessage());
+        }
+
+        filterChain.doFilter(request, response);
+    }
+}
+    </pre>
+  </div>
+
+  <h4>Method-Level Security</h4>
+  <div class="code-block">
+    <div class="code-label">Java — @PreAuthorize, @PostAuthorize, @PreFilter</div>
+    <pre>
+@Service
+public class OrderService {
+
+    // SpEL: hasRole, hasAuthority, hasAnyRole, isAuthenticated, principal
+    @PreAuthorize("hasRole('ADMIN') or #customerId == authentication.principal.id")
+    public List&lt;Order> getCustomerOrders(Long customerId) { ... }
+
+    // @PostAuthorize runs AFTER method — can access returnObject
+    // Use sparingly — method always executes (side effects!)
+    @PostAuthorize("returnObject.customerId == authentication.principal.id")
+    public Order getOrder(Long orderId) { ... }
+
+    // @PreFilter filters a collection parameter before method executes
+    @PreFilter("filterObject.ownerId == authentication.principal.id")
+    public void processOrders(List&lt;Order> orders) { ... }
+
+    // Custom @Permission evaluator for domain object security:
+    @PreAuthorize("hasPermission(#order, 'WRITE')")
+    public Order updateOrder(Order order) { ... }
+    // Requires PermissionEvaluator bean implementation
+}
+    </pre>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- SECTION 8: Spring Cloud                                      -->
+  <!-- ============================================================ -->
+  <h3>8. Spring Cloud: Microservices Infrastructure Patterns</h3>
+
+  <div class="topic-grid">
+    <div class="topic-card">
+      <h4>Config Server</h4>
+      <p>Centralized external configuration backed by Git, Vault, or S3. Services bootstrap from <code>/config-server/{application}/{profile}</code>. Supports encryption/decryption of sensitive values. <code>@RefreshScope</code> beans re-initialized on <code>/actuator/refresh</code> without restart. Use Spring Cloud Bus (Kafka/RabbitMQ) for broadcast refresh.</p>
+    </div>
+    <div class="topic-card">
+      <h4>Eureka Service Registry</h4>
+      <p>Netflix Eureka is a client-side service discovery registry. Services self-register with metadata (hostname, port, health URL, instance ID). Clients fetch registry and load-balance locally. Heartbeat every 30s; eviction after 90s. Self-preservation mode prevents mass eviction during network partitions. In Kubernetes — prefer native DNS + K8s Service over Eureka.</p>
+    </div>
+    <div class="topic-card">
+      <h4>OpenFeign Client</h4>
+      <p>Declarative HTTP client — annotate interface with <code>@FeignClient</code>, Spring generates proxy. Integrates with Ribbon (legacy) or Spring Cloud LoadBalancer for load-balancing. Supports micrometer metrics, resilience4j circuit breakers, and custom request interceptors. Use <code>@RequestLine</code>, <code>@Param</code>, <code>@Headers</code> annotations.</p>
+    </div>
+    <div class="topic-card">
+      <h4>Spring Cloud Gateway</h4>
+      <p>Reactive API gateway built on Spring WebFlux + Netty. Route predicates (Path, Host, Method, Header, Cookie). GatewayFilters: rewriting paths, adding headers, rate limiting (Redis Token Bucket), circuit breaker, retry. Global filters for auth, logging, request ID injection. Replaces Zuul (blocking). Configured via YAML routes or Java DSL.</p>
+    </div>
+    <div class="topic-card">
+      <h4>Resilience4j Circuit Breaker</h4>
+      <p>Finite state machine: CLOSED → OPEN → HALF_OPEN. Sliding window (count-based or time-based) tracks failure rate. OPEN state rejects calls fast-fail (fallback executed). After wait duration, transitions to HALF_OPEN — allows limited calls. If they succeed, returns to CLOSED. Configure: failureRateThreshold, slowCallRateThreshold, minimumNumberOfCalls, waitDurationInOpenState.</p>
+    </div>
+    <div class="topic-card">
+      <h4>Sleuth / Micrometer Tracing + Zipkin</h4>
+      <p>Distributed tracing: Sleuth (Spring Boot 2) / Micrometer Tracing (Spring Boot 3) injects Trace ID + Span ID into MDC and HTTP headers (B3 or W3C TraceContext). Zipkin / Jaeger collects and visualizes traces. Auto-instrumented: RestTemplate, WebClient, Feign, Kafka, RabbitMQ, @Scheduled. Sampling rate configurable: <code>spring.sleuth.sampler.probability=0.1</code>.</p>
+    </div>
+  </div>
+
+  <h4>Resilience4j Integration</h4>
+  <div class="code-block">
+    <div class="code-label">Java — Circuit Breaker + Retry + Rate Limiter</div>
+    <pre>
+@Service
+public class PaymentGatewayService {
+
+    @CircuitBreaker(name = "payment-gateway", fallbackMethod = "paymentFallback")
+    @Retry(name = "payment-gateway")
+    @RateLimiter(name = "payment-gateway")
+    @Bulkhead(name = "payment-gateway")
+    public PaymentResult processPayment(PaymentRequest request) {
+        return externalPaymentClient.charge(request);
+    }
+
+    // Fallback method signature must match + Throwable parameter:
+    private PaymentResult paymentFallback(PaymentRequest request, Exception ex) {
+        log.error("Payment gateway unavailable, queueing for retry: {}", ex.getMessage());
+        paymentQueue.enqueue(request);  // enqueue for async retry
+        return PaymentResult.queued(request.getOrderId());
+    }
+}
+
+# application.yml resilience4j configuration:
+# resilience4j:
+#   circuitbreaker:
+#     instances:
+#       payment-gateway:
+#         registerHealthIndicator: true
+#         slidingWindowType: COUNT_BASED
+#         slidingWindowSize: 10
+#         failureRateThreshold: 50
+#         waitDurationInOpenState: 60s
+#         permittedNumberOfCallsInHalfOpenState: 3
+#         minimumNumberOfCalls: 5
+#         automaticTransitionFromOpenToHalfOpenEnabled: true
+#   retry:
+#     instances:
+#       payment-gateway:
+#         maxAttempts: 3
+#         waitDuration: 1s
+#         enableExponentialBackoff: true
+#         exponentialBackoffMultiplier: 2
+#         retryExceptions:
+#           - java.io.IOException
+#           - java.net.ConnectException
+    </pre>
+  </div>
+
+  <h4>Spring Cloud Gateway Route Configuration</h4>
+  <div class="code-block">
+    <div class="code-label">YAML + Java — Gateway routes and filters</div>
+    <pre>
+# YAML route configuration:
+spring:
+  cloud:
+    gateway:
+      routes:
+        - id: order-service
+          uri: lb://order-service       # lb:// = load-balanced via service registry
+          predicates:
+            - Path=/api/orders/**
+            - Header=X-Client-Version, v2.*
+          filters:
+            - StripPrefix=1
+            - AddRequestHeader=X-Gateway-Source, spring-cloud-gateway
+            - name: CircuitBreaker
+              args:
+                name: orderServiceCB
+                fallbackUri: forward:/fallback/orders
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 100
+                redis-rate-limiter.burstCapacity: 200
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@ipKeyResolver}"
+            - name: Retry
+              args:
+                retries: 3
+                statuses: BAD_GATEWAY,SERVICE_UNAVAILABLE
+                methods: GET
+                backoff:
+                  firstBackoff: 10ms
+                  maxBackoff: 50ms
+                  factor: 2
+
+// Programmatic Java DSL:
+@Bean
+public RouteLocator customRoutes(RouteLocatorBuilder builder) {
+    return builder.routes()
+        .route("auth-service", r -> r
+            .path("/api/auth/**")
+            .filters(f -> f
+                .rewritePath("/api/auth/(?&lt;segment>.*)", "/${segment}")
+                .addResponseHeader("X-Response-Time",
+                                   String.valueOf(System.currentTimeMillis())))
+            .uri("lb://auth-service"))
+        .build();
+}
+    </pre>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- INTERVIEW Q&A                                                 -->
+  <!-- ============================================================ -->
+  <h3>Interview Questions &amp; Expert Answers</h3>
+
+  <div class="qa-block">
+    <div class="qa-question">Q1: How does Spring resolve circular dependencies, and when does it fail?</div>
+    <div class="qa-answer">
+      <p>Spring resolves circular dependencies between singleton beans using a <strong>3-level cache</strong>: (1) <code>singletonObjects</code> — fully initialized beans; (2) <code>earlySingletonObjects</code> — partially initialized, exposed early; (3) <code>singletonFactories</code> — lambda factories that produce the early exposure.</p>
+      <p>When Bean A needs Bean B during construction, and Bean B needs Bean A: Spring starts creating A, registers A's factory in singletonFactories, then starts creating B. When B needs A, it finds A's factory in singletonFactories, calls it to get an early reference (possibly a CGLIB proxy), and completes B's initialization. Then A's initialization completes with the fully initialized B.</p>
+      <p>This fails for <strong>constructor injection</strong>: with constructor injection, Spring cannot create a partial bean — it needs all constructor args before the object exists. So a circular dependency via constructors throws <code>BeanCurrentlyInCreationException</code> at startup. Spring Boot 2.6+ fails fast with circular dependency detection regardless of injection type. Fix: extract shared dependency, use <code>@Lazy</code>, or use event-driven communication.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q2: Explain the @Transactional self-invocation pitfall in complete detail.</div>
+    <div class="qa-answer">
+      <p>Spring's <code>@Transactional</code> works via AOP proxying — Spring wraps your bean in a proxy (JDK dynamic proxy for interfaces, CGLIB subclass for classes). When external code calls a transactional method, it goes through the proxy, which starts/commits/rolls back the transaction before and after delegating to your method.</p>
+      <p>When a method calls <em>another method on <code>this</code></em> (self-invocation), the call bypasses the proxy entirely — it's a direct object method call. The transaction interceptor is never invoked. Therefore: if <code>methodA()</code> calls <code>this.methodB()</code>, and <code>methodB()</code> is <code>@Transactional(propagation=REQUIRES_NEW)</code>, no new transaction is started. <code>methodB()</code> runs within <code>methodA()</code>'s transaction (or no transaction).</p>
+      <p><strong>Solutions:</strong> (1) Inject <code>ApplicationContext</code> and get the proxy: <code>ctx.getBean(MyService.class).methodB()</code>; (2) <code>AopContext.currentProxy()</code> (requires <code>@EnableAspectJAutoProxy(exposeProxy=true)</code>); (3) Extract <code>methodB()</code> into a separate <code>@Service</code> bean — cleanest design; (4) AspectJ load-time or compile-time weaving — modifies bytecode, no proxy needed.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q3: What is LazyInitializationException and how do you properly fix it?</div>
+    <div class="qa-answer">
+      <p><code>LazyInitializationException</code> occurs when you access a lazily-loaded Hibernate association (<code>@OneToMany</code>, <code>@ManyToOne</code>) outside an active Hibernate Session (and hence outside a <code>@Transactional</code> boundary). Hibernate uses proxy objects for lazy associations; accessing the proxy when the session is closed throws this exception.</p>
+      <p><strong>Wrong fix:</strong> <code>spring.jpa.properties.hibernate.enable_lazy_load_no_trans=true</code> — this opens a new session per lazy load access, causing N+1 queries silently and hiding the design problem.</p>
+      <p><strong>Correct fixes in order of preference:</strong> (1) Use <code>JOIN FETCH</code> in JPQL for this specific use case; (2) Use <code>@EntityGraph</code> to define a fetch plan per repository method; (3) Use DTO projections — never expose entities to presentation layer; (4) Use OSIV (Open Session In View) only for non-performance-critical apps where the full request lifecycle is the transaction boundary — disabled by default in Boot 2.0+ for good reason.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q4: What is the difference between REQUIRES_NEW and NESTED propagation?</div>
+    <div class="qa-answer">
+      <p><strong>REQUIRES_NEW</strong>: Completely suspends the outer transaction and starts an entirely new, independent transaction. If the inner TX commits, it's permanently committed even if the outer TX later rolls back. If the inner TX rolls back, the outer TX is unaffected. Physical: two separate database connections/transactions. Risk: deadlock if inner TX locks rows the outer TX needs.</p>
+      <p><strong>NESTED</strong>: Uses a single transaction with a <em>savepoint</em>. If the inner operation rolls back, it rolls back only to the savepoint — not the entire outer transaction. The outer TX still controls the final commit/rollback. Physical: one database connection, SAVEPOINT SQL statement. Limitation: not all databases support savepoints; JPA/Hibernate has limited support because entities managed by the outer session are also present in the nested context.</p>
+      <p>Practical rule: use <code>REQUIRES_NEW</code> for audit logging or operations that must succeed/fail independently. Use <code>NESTED</code> for batch processing where partial rollback within a larger TX is needed (mainly with JDBC, not JPA).</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q5: How does Spring Security determine filter chain order, and how do you add a custom filter?</div>
+    <div class="qa-answer">
+      <p>Spring Security's <code>SecurityFilterChain</code> is itself ordered — multiple chains can exist, matched by <code>requestMatcher()</code>, with the first matching chain serving the request. Filters within a chain are ordered by <code>FilterOrderRegistration</code> — each built-in filter has a hardcoded numeric order value. <code>addFilterBefore()</code>, <code>addFilterAfter()</code>, and <code>addFilterAt()</code> on <code>HttpSecurity</code> place custom filters relative to these positions.</p>
+      <p>Adding a custom JWT filter: <code>http.addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)</code>. This ensures JWT extraction and authentication happens before the username/password form login filter. For <code>OncePerRequestFilter</code> subclasses, Spring also invokes <code>shouldNotFilter()</code> to skip certain paths. Important: custom filters added to the Security chain must be Spring beans or explicitly registered — adding a bean to <code>HttpSecurity</code> that is also registered as a Servlet filter will cause double invocation.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q6: Explain how Spring Boot auto-configuration works under the hood.</div>
+    <div class="qa-answer">
+      <p>When <code>@EnableAutoConfiguration</code> is processed, it imports <code>AutoConfigurationImportSelector</code>. This uses <code>ImportCandidates.load()</code> to read all candidate auto-configuration class names from <code>META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports</code> files across all JAR files on the classpath.</p>
+      <p>Each candidate class is filtered through: (1) exclusions declared in <code>@SpringBootApplication(exclude=)</code>; (2) <code>@Conditional*</code> evaluation — <code>@ConditionalOnClass</code> checks if a class exists via reflection, <code>@ConditionalOnMissingBean</code> checks the BeanDefinitionRegistry, etc. These conditions use <code>ConditionEvaluator</code> which evaluates conditions in registration order.</p>
+      <p>Auto-configuration classes are ordered via <code>@AutoConfigureOrder</code>, <code>@AutoConfigureBefore</code>, and <code>@AutoConfigureAfter</code>. <code>AutoConfigurationSorter</code> topologically sorts them. The surviving candidates are imported as additional <code>@Configuration</code> classes into the application context. To debug: <code>--debug</code> flag or <code>ConditionEvaluationReport</code> logs which auto-configs matched and which were excluded.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q7: How do you handle N+1 query problem at production scale?</div>
+    <div class="qa-answer">
+      <p>N+1 occurs when fetching N entities triggers N additional queries for their associations. Detection: enable <code>hibernate.generate_statistics=true</code> + <code>spring.jpa.show-sql=true</code> in dev, or use datasource-proxy / p6spy to count SQL per request. In production, use APM (Datadog, NewRelic) to flag endpoints with high query counts.</p>
+      <p><strong>Fixes by scenario:</strong> (1) <em>Few associations needed always</em>: <code>JOIN FETCH</code> or <code>@EntityGraph</code> on repository method. (2) <em>Variable fetch needs</em>: DTO projections — JPQL <code>new</code> constructor expressions or interface projections. (3) <em>Batch fetching</em>: <code>@BatchSize(size=25)</code> on collection — Hibernate issues <code>WHERE id IN (...)</code> instead of per-entity queries. (4) <em>Secondary collections</em>: <code>@Fetch(FetchMode.SUBSELECT)</code> — loads all collections in one subquery. (5) <em>Complex reporting</em>: native SQL + <code>@SqlResultSetMapping</code>, or use JOOQ/QueryDSL directly. In high-scale systems, consider read-model projections backed by Elasticsearch or materialized views.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q8: What is the difference between @Component, @Service, @Repository, and @Controller?</div>
+    <div class="qa-answer">
+      <p>All four are stereotype annotations — <code>@Service</code>, <code>@Repository</code>, and <code>@Controller</code> are all meta-annotated with <code>@Component</code>. They are functionally equivalent for bean registration via component scanning. The differences are:</p>
+      <p><strong>@Repository</strong> additionally enables Spring's persistence exception translation — <code>PersistenceExceptionTranslationPostProcessor</code> wraps database-specific exceptions (JPA, JDBC, MongoDB) into Spring's <code>DataAccessException</code> hierarchy. This makes DAOs portable across database technologies.</p>
+      <p><strong>@Service</strong> and <strong>@Controller</strong> carry semantic meaning only — they indicate architectural role. <code>@Controller</code> enables Spring MVC handler mapping. <code>@RestController</code> additionally adds <code>@ResponseBody</code>. Using these consistently also enables AOP pointcuts targeted at specific layers (e.g., <code>@within(org.springframework.stereotype.Service)</code>).</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q9: How does Spring's 3-level singleton cache prevent circular dependency issues? Describe each level.</div>
+    <div class="qa-answer">
+      <p>Spring uses three maps in <code>DefaultSingletonBeanRegistry</code>:</p>
+      <p><strong>Level 1 — singletonObjects (ConcurrentHashMap)</strong>: Contains fully initialized singletons. <code>getBean()</code> checks this first. Any bean here is completely ready.</p>
+      <p><strong>Level 2 — earlySingletonObjects (ConcurrentHashMap)</strong>: Contains early-exposed singleton references — partially initialized objects. Once a factory object from Level 3 is resolved, its result moves here to avoid repeated factory invocation. These objects have been instantiated but may not have all properties set.</p>
+      <p><strong>Level 3 — singletonFactories (HashMap)</strong>: Contains <code>ObjectFactory&lt;?></code> lambdas registered immediately after bean instantiation (before property injection). For AOP-proxied beans, the factory produces a CGLIB proxy. When a circular dependency is detected (Bean B needs Bean A which is still being created), Spring calls A's factory to produce an early reference of A (the proxy), allowing B to be fully initialized, then A's initialization completes.</p>
+      <p>This works only for setter/field injection. Constructor injection breaks this pattern because the factory cannot be registered before the constructor runs.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q10: How do you implement distributed tracing in a Spring Boot microservices architecture?</div>
+    <div class="qa-answer">
+      <p>In Spring Boot 3.x, use <strong>Micrometer Tracing</strong> (successor to Spring Cloud Sleuth) with a tracing provider (Brave/OpenTelemetry) and a reporting backend (Zipkin or Jaeger).</p>
+      <p>Add dependencies: <code>micrometer-tracing-bridge-otel</code> + <code>opentelemetry-exporter-zipkin</code>. Configure: <code>management.tracing.sampling.probability=1.0</code> (or lower in production). Micrometer auto-instruments: RestTemplate, WebClient, Feign, JMS, Kafka, JDBC, and <code>@Async</code> methods.</p>
+      <p>Each incoming request gets a <code>traceId</code> (propagated via B3 or W3C Baggage headers) and a <code>spanId</code> (unique to each service hop). These are injected into MDC so all log statements include trace context: <code>%X{traceId} %X{spanId}</code> in logback pattern. Correlate logs from multiple services by searching Kibana/Splunk for a traceId. Custom spans: <code>@NewSpan("custom-operation")</code> or programmatic <code>tracer.nextSpan().name("...").start()</code>.</p>
+      <p>Production considerations: keep sampling at 1-5% in high-traffic systems; use tail-based sampling (Jaeger Collector) to capture error traces regardless of sampling rate; ship traces async to avoid adding latency to request path.</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q11: What happens when you annotate a @Configuration class with proxyBeanMethods=false?</div>
+    <div class="qa-answer">
+      <p>By default, <code>@Configuration</code> classes are CGLIB-proxied (<code>proxyBeanMethods=true</code>). This means that when one <code>@Bean</code> method calls another <code>@Bean</code> method within the same configuration class, the call goes through the proxy, which returns the singleton bean from the container — not a new instance.</p>
+      <p>With <code>proxyBeanMethods=false</code> (Lite mode), no CGLIB subclass is generated. The <code>@Configuration</code> class behaves like a plain <code>@Component</code>. Direct calls to <code>@Bean</code> methods produce new instances each time. This is faster (no CGLIB overhead, no startup cost) and generates a simpler class. Spring Boot's auto-configuration extensively uses <code>proxyBeanMethods=false</code> for this reason.</p>
+      <p>Choose <code>false</code> when: no inter-bean method calls within the config class, or all beans are stateless. Choose <code>true</code> (default) when: <code>@Bean</code> methods call other <code>@Bean</code> methods and you need singleton semantics (e.g., a DataSource bean called from both a JdbcTemplate bean and a TransactionManager bean within the same config class).</p>
+    </div>
+  </div>
+
+  <div class="qa-block">
+    <div class="qa-question">Q12: How does Spring Security's OAuth2 Resource Server validate JWT tokens, and how would you customize it?</div>
+    <div class="qa-answer">
+      <p>When configured as an OAuth2 Resource Server (<code>.oauth2ResourceServer(oauth2 -> oauth2.jwt(...))</code>), Spring Security installs <code>BearerTokenAuthenticationFilter</code>. This filter extracts the Bearer token from the Authorization header, then delegates to <code>JwtAuthenticationProvider</code>.</p>
+      <p><code>JwtAuthenticationProvider</code> calls <code>JwtDecoder.decode(token)</code>: (1) Parses the JWT header/payload/signature; (2) Validates signature against the configured key (public RSA key, shared HMAC secret, or JWKS endpoint); (3) Validates claims: expiry (<code>exp</code>), not-before (<code>nbf</code>), issuer (<code>iss</code>); (4) If valid, creates a <code>JwtAuthenticationToken</code> containing the JWT and authorities extracted via <code>JwtAuthenticationConverter</code>.</p>
+      <p><strong>Customization hooks:</strong> (1) Custom <code>JwtAuthenticationConverter</code> to map claims to GrantedAuthorities: <code>converter.setJwtGrantedAuthoritiesConverter(jwt -> ...)</code>; (2) <code>NimbusJwtDecoder.withJwkSetUri()</code> for JWKS-based key discovery (automatic key rotation); (3) <code>OAuth2TokenValidator</code> chain for custom claim validation; (4) <code>ReactiveJwtDecoder</code> for WebFlux. JWKS rotation: Spring caches JWKS but re-fetches on encountering unknown key IDs — enabling zero-downtime key rotation.</p>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- PRODUCTION CONSIDERATIONS                                     -->
+  <!-- ============================================================ -->
+  <h3>Production Considerations &amp; Performance Tuning</h3>
+
+  <div class="callout-production">
+    <strong>Production Checklist: Spring Boot Application</strong>
+    <ul>
+      <li><strong>Startup time:</strong> Use Spring AOT (Spring Boot 3 + GraalVM native image) for serverless. For JVM apps, use <code>spring.main.lazy-initialization=true</code> carefully — delays failure detection. Profile startup with <code>-Dspring.startup.timeout=30s</code>.</li>
+      <li><strong>Thread pool sizing:</strong> Embedded Tomcat default: 200 max threads, 10 min. Tune <code>server.tomcat.threads.max</code> based on your CPU count × (1 + wait time/CPU time). For async/reactive, prefer Spring WebFlux + Netty for I/O-bound workloads.</li>
+      <li><strong>Database connection pool:</strong> HikariCP default: max 10 connections. Formula: connections = (core_count × 2) + effective_spindle_count. Enable connection validation: <code>spring.datasource.hikari.connection-test-query=SELECT 1</code>.</li>
+      <li><strong>Actuator security:</strong> Never expose <code>/actuator/env</code>, <code>/actuator/heapdump</code>, <code>/actuator/threaddump</code> publicly. Isolate on a separate management port (9090) with IP whitelist firewall rules.</li>
+      <li><strong>Graceful shutdown:</strong> <code>server.shutdown=graceful</code> + <code>spring.lifecycle.timeout-per-shutdown-phase=30s</code>. Kubernetes: add <code>preStop</code> sleep hook to let load balancer drain connections before SIGTERM.</li>
+      <li><strong>Transaction timeout:</strong> Always set <code>@Transactional(timeout=30)</code> on long-running TX to prevent connection starvation.</li>
+      <li><strong>JPA DDL:</strong> Never use <code>spring.jpa.hibernate.ddl-auto=create</code> or <code>update</code> in production. Use Flyway or Liquibase for schema migrations.</li>
+    </ul>
+  </div>
+
+  <div class="callout-tip">
+    <strong>Performance Optimization — Spring MVC to WebFlux Migration Decision:</strong> If your Spring MVC application has many blocking I/O calls (DB, external APIs) and you're CPU-bound due to thread-per-request model, consider Spring WebFlux with reactive drivers (R2DBC, WebClient, reactive MongoDB). However, if your bottleneck is CPU computation or you're I/O-bound but latency is acceptable, stick with MVC — the reactive model adds significant complexity. Profile first with async profilers (async-profiler) before migrating.
+  </div>
+
+</section>
