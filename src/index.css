@@ -2,211 +2,335 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ─── GOOGLE FONTS (loaded in index.html) ─── */
+
 @layer base {
-  /* Let Tailwind handle the base reset. We just ensure smooth scrolling. */
+  /* ── Design Tokens ── */
+  :root {
+    --c-bg:          #f9f7f4;
+    --c-surface:     #ffffff;
+    --c-surface2:    #f3f1ee;
+    --c-border:      #e8e4df;
+    --c-border-2:    #d4cfc9;
+    --c-text:        #1a1714;
+    --c-text-2:      #6b6560;
+    --c-text-3:      #9b948d;
+    --c-accent:      #2563eb;
+    --c-accent-soft: #eff6ff;
+    --c-accent-2:    #7c3aed;
+    --c-amber:       #d97706;
+    --c-amber-soft:  #fffbeb;
+    --c-green:       #059669;
+    --c-green-soft:  #f0fdf4;
+
+    /* SVG diagram vars */
+    --svg-bg:         #ffffff;
+    --svg-surface:    #f8fafc;
+    --svg-border:     #e2e8f0;
+    --svg-text:       #0f172a;
+    --svg-text-muted: #64748b;
+    --svg-blue:       #3b82f6;
+    --svg-green:      #22c55e;
+    --svg-yellow:     #eab308;
+    --svg-red:        #ef4444;
+    --svg-purple:     #a855f7;
+    --svg-orange:     #f97316;
+    --svg-teal:       #14b8a6;
+    --svg-highlight:  #2563eb;
+    --svg-white:      #ffffff;
+    --svg-black:      #000000;
+  }
+
+  html.dark {
+    --c-bg:          #0c0a09;
+    --c-surface:     #161412;
+    --c-surface2:    #1f1c1a;
+    --c-border:      #2d2926;
+    --c-border-2:    #3d3935;
+    --c-text:        #faf9f8;
+    --c-text-2:      #a8a29e;
+    --c-text-3:      #78716c;
+    --c-accent:      #3b82f6;
+    --c-accent-soft: #1e3a5f;
+    --c-accent-2:    #8b5cf6;
+    --c-amber:       #f59e0b;
+    --c-amber-soft:  #2d1f0a;
+    --c-green:       #10b981;
+    --c-green-soft:  #052e16;
+
+    --svg-bg:         #0c0a09;
+    --svg-surface:    #161412;
+    --svg-border:     #2d2926;
+    --svg-text:       #fafaf9;
+    --svg-text-muted: #a8a29e;
+  }
+
   html {
     scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: "kern" 1, "liga" 1;
+  }
+
+  body {
+    background-color: var(--c-bg);
+    color: var(--c-text);
+    font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    transition: background-color 0.4s, color 0.4s;
+  }
+
+  ::selection {
+    background: rgba(37, 99, 235, 0.15);
+    color: var(--c-text);
   }
 }
 
 @layer components {
-  /* ===== CUSTOM INJECTED CONTENT STYLES ===== */
-  /* These map to the raw HTML structures in our chapter files. */
 
-  .topic-grid {
-    @apply grid gap-4 my-6;
+  /* ── Subtle ambient gradient ── */
+  .bg-ambient {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse 60% 50% at 10% 0%, rgba(37,99,235,0.06) 0%, transparent 70%),
+      radial-gradient(ellipse 50% 40% at 90% 100%, rgba(124,58,237,0.05) 0%, transparent 70%);
+    transition: opacity 0.6s;
   }
-  .topic-grid.cols-2 {
-    @apply md:grid-cols-2;
-  }
-  .topic-grid.cols-3 {
-    @apply md:grid-cols-2 lg:grid-cols-3;
-  }
-  .topic-grid.cols-4 {
-    @apply md:grid-cols-2 lg:grid-cols-4;
-  }
-
-  .topic-card {
-    @apply bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 transition-all shadow-sm hover:shadow-md hover:border-blue-400 dark:hover:border-blue-500 hover:-translate-y-1 relative overflow-hidden;
-  }
-  .topic-card h4 {
-    @apply font-bold text-slate-900 dark:text-slate-100 mt-2 text-lg;
-  }
-  .topic-card p {
-    @apply text-slate-600 dark:text-slate-400 text-sm mt-2;
-  }
-  .topic-card ul {
-    @apply mt-3 list-disc pl-5 text-sm text-slate-600 dark:text-slate-400;
+  html.dark .bg-ambient {
+    background:
+      radial-gradient(ellipse 60% 50% at 10% 0%, rgba(37,99,235,0.08) 0%, transparent 70%),
+      radial-gradient(ellipse 50% 40% at 90% 100%, rgba(124,58,237,0.06) 0%, transparent 70%);
   }
 
-  .callout {
-    @apply my-8 p-6 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 shadow-sm relative overflow-hidden;
+  /* ── Animations ── */
+  .fade-in {
+    animation: fadeIn 0.35s ease both;
   }
-  .callout::before {
-    @apply content-[''] absolute top-0 left-0 bottom-0 w-1 bg-blue-500 shadow-[0_0_15px_rgba(59,130,246,0.5)];
-  }
-
-  .callout-tip {
-    @apply my-8 p-6 rounded-xl bg-green-50 dark:bg-green-900/10 border border-green-200 dark:border-green-800/30 relative overflow-hidden;
-  }
-  .callout-tip::before {
-    @apply content-[''] absolute top-0 left-0 bottom-0 w-1 bg-green-500;
-  }
-  
-  .callout-warning {
-    @apply my-8 p-6 rounded-xl bg-amber-50 dark:bg-amber-900/10 border border-amber-200 dark:border-amber-800/30 relative overflow-hidden;
-  }
-  .callout-warning::before {
-    @apply content-[''] absolute top-0 left-0 bottom-0 w-1 bg-amber-500;
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(10px); }
+    to   { opacity: 1; transform: translateY(0); }
   }
 
-  .callout-danger {
-    @apply my-8 p-6 rounded-xl bg-rose-50 dark:bg-rose-900/10 border border-rose-200 dark:border-rose-800/30 relative overflow-hidden;
+  .slide-down {
+    animation: slideDown 0.25s ease both;
   }
-  .callout-danger::before {
-    @apply content-[''] absolute top-0 left-0 bottom-0 w-1 bg-rose-500;
-  }
-
-  .callout-icon {
-    @apply text-2xl mb-2;
+  @keyframes slideDown {
+    from { opacity: 0; transform: translateY(-8px); }
+    to   { opacity: 1; transform: translateY(0); }
   }
 
-  .tag {
-    @apply inline-flex items-center text-xs px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 font-mono;
+  /* ── Glass Card ── */
+  .glass-card {
+    background: rgba(255,255,255,0.7);
+    border: 1px solid var(--c-border);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-radius: 16px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.04), 0 8px 24px rgba(0,0,0,0.03);
+    transition: box-shadow 0.25s, border-color 0.25s, transform 0.25s;
+  }
+  html.dark .glass-card {
+    background: rgba(22,20,18,0.8);
+    border-color: var(--c-border);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.3), 0 8px 24px rgba(0,0,0,0.2);
+  }
+  .glass-card:hover {
+    box-shadow: 0 2px 8px rgba(0,0,0,0.06), 0 16px 40px rgba(0,0,0,0.06);
+    border-color: var(--c-accent);
+    transform: translateY(-2px);
   }
 
-  .comparison-table, .prose table {
-    @apply w-full border-collapse my-8 text-sm rounded-xl block md:table shadow-sm border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto !important;
-    /* Force word break on extremely long unbreakable strings */
+  /* ── Prose overrides ── */
+  .prose {
+    max-width: none;
+    width: 100%;
+    color: var(--c-text);
+  }
+
+  /* Tables */
+  .prose table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    margin: 2.5rem 0;
+    font-size: 14.5px;
+    border-radius: 16px;
+    overflow: hidden;
+    border: 1px solid var(--c-border);
+    background: var(--c-surface);
+    box-shadow: 0 4px 20px rgba(0,0,0,0.03);
+  }
+  .prose thead {
+    background: linear-gradient(180deg, var(--c-surface2) 0%, var(--c-surface) 100%);
+  }
+  .prose th {
+    padding: 16px 20px;
+    text-align: left;
+    font-size: 12.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--c-text-2);
+    border-bottom: 2px solid var(--c-border);
+  }
+  .prose tbody tr {
+    transition: background 0.2s;
+  }
+  .prose tbody tr:not(:last-child) td {
+    border-bottom: 1px solid var(--c-border);
+  }
+  .prose tbody tr:hover { background: var(--c-surface2); }
+  .prose td {
+    padding: 16px 20px;
+    color: var(--c-text);
+    line-height: 1.65;
+    vertical-align: top;
+  }
+  .prose td strong { color: var(--c-text); font-weight: 700; }
+
+  /* Blockquotes */
+  .prose blockquote {
+    margin: 2.5rem 0;
+    padding: 1.5rem 2rem;
+    border-radius: 0 16px 16px 0;
+    border-left: 4px solid var(--c-accent);
+    background: linear-gradient(90deg, var(--c-accent-soft) 0%, transparent 100%);
+    color: var(--c-text);
+    font-style: normal;
+    font-weight: 500;
+  }
+  .prose blockquote p { margin: 0; font-size: 17px; line-height: 1.8; }
+  .prose blockquote strong { color: var(--c-accent); font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; display: block; margin-bottom: 8px; }
+
+  /* Links */
+  .prose a {
+    color: var(--c-accent);
+    text-decoration: none;
+    font-weight: 600;
+    border-bottom: 2px solid rgba(37,99,235,0.2);
+    transition: all 0.2s;
+    padding: 0 2px;
+  }
+  .prose a:hover {
+    border-bottom-color: var(--c-accent);
+    background: var(--c-accent-soft);
+    border-radius: 4px;
+  }
+
+  /* Inline Code */
+  code {
+    font-family: 'JetBrains Mono', 'SF Mono', monospace;
+    font-size: 0.88em;
+    background: var(--c-surface2);
+    color: var(--c-accent-2);
+    padding: 3px 6px;
+    border-radius: 6px;
+    border: 1px solid var(--c-border);
+    font-weight: 600;
     word-break: break-word;
-    -webkit-overflow-scrolling: touch;
   }
-  .comparison-table thead tr, .prose thead {
-    @apply bg-slate-100/80 dark:bg-slate-800/80 border-b-2 border-slate-200 dark:border-slate-800 !important;
-  }
-  .comparison-table th, .prose th {
-    @apply p-4 text-left text-[13px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 bg-slate-50/50 dark:bg-slate-800/30 !important;
-    white-space: normal;
-  }
-  .comparison-table tbody tr, .prose tbody tr {
-    @apply border-b border-slate-100 dark:border-slate-800/50 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors !important;
-  }
-  .comparison-table td, .prose td {
-    @apply p-4 align-top text-slate-700 dark:text-slate-300 leading-relaxed !important;
-    white-space: normal;
-    min-width: 120px;
-  }
+  html.dark code { color: #a78bfa; }
+  pre code { background: transparent; padding: 0; border: none; color: inherit; font-size: 1em; }
 
-  .qa-block {
-    @apply border border-slate-200 dark:border-slate-800 rounded-xl my-6 overflow-hidden bg-white dark:bg-slate-900/50 shadow-sm transition-all;
+  /* Headers */
+  .prose h1, .prose h2, .prose h3, .prose h4 {
+    font-family: 'Plus Jakarta Sans', ui-sans-serif, sans-serif;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    color: var(--c-text);
   }
-  .qa-block.open {
-    @apply border-blue-300 dark:border-blue-500/50 shadow-md ring-1 ring-blue-500/20;
+  .prose h2 {
+    font-size: clamp(1.5rem, 3vw, 2rem);
+    margin-top: 4rem;
+    margin-bottom: 1.25rem;
+    padding-bottom: 0.75rem;
+    position: relative;
   }
-  .qa-question {
-    @apply p-5 bg-slate-50/50 dark:bg-slate-800/30 border-b border-transparent flex items-start gap-4 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors font-bold text-slate-900 dark:text-slate-100 text-[16px] md:text-[18px] select-none relative z-10;
+  .prose h2::after {
+    content: '';
+    position: absolute;
+    bottom: 0; left: 0;
+    width: 100%;
+    height: 1px;
+    background: linear-gradient(to right, var(--c-border-2), transparent);
   }
-  .qa-block.open .qa-question {
-    @apply border-slate-200 dark:border-slate-800 bg-blue-50/50 dark:bg-blue-900/20 text-blue-800 dark:text-blue-300;
+  .prose h2::before {
+    content: '';
+    position: absolute;
+    bottom: -1px; left: 0;
+    width: 3rem;
+    height: 2px;
+    background: linear-gradient(to right, var(--c-accent), var(--c-accent-2));
+    border-radius: 99px;
   }
-  .qa-block.open .qa-answer {
-    @apply p-6 max-h-[2000px] opacity-100 border-t border-slate-100 dark:border-slate-800/50;
+  .prose h3 {
+    font-size: clamp(1.15rem, 2vw, 1.4rem);
+    margin-top: 2.5rem;
+    margin-bottom: 0.875rem;
   }
-  .qa-answer {
-    @apply p-0 max-h-0 opacity-0 overflow-hidden transition-all duration-500 ease-in-out bg-white dark:bg-transparent text-slate-700 dark:text-slate-300 text-[15px] leading-relaxed;
+  .prose p {
+    font-size: 16.5px;
+    line-height: 1.8;
+    color: var(--c-text);
+    margin-bottom: 1.25rem;
   }
-  
+  .prose li {
+    font-size: 16px;
+    line-height: 1.75;
+    color: var(--c-text);
+  }
+  .prose ul > li::marker { color: var(--c-accent); }
+  .prose strong { font-weight: 700; color: var(--c-text); }
+
+  /* Images */
+  .prose img {
+    border-radius: 12px;
+    border: 1px solid var(--c-border);
+    box-shadow: 0 2px 12px rgba(0,0,0,0.06);
+    margin: 2rem 0;
+    max-width: 100%;
+    transition: box-shadow 0.3s, transform 0.3s;
+  }
+  .prose img:hover { box-shadow: 0 8px 32px rgba(0,0,0,0.12); transform: scale(1.005); }
+
+  /* SVG Diagram Container */
   .diagram-container {
-    @apply bg-white dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 md:p-8 my-8 overflow-x-auto shadow-sm flex flex-col items-center;
+    background: var(--c-surface);
+    border: 1px solid var(--c-border);
+    border-radius: 16px;
+    padding: 2rem;
+    margin: 3rem 0;
+    overflow-x: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    position: relative;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.04), inset 0 1px 0 rgba(255,255,255,0.8);
+    transition: box-shadow 0.3s;
   }
-  .diagram-title {
-    @apply text-sm font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-6 flex items-center w-full;
-  }
-  .diagram-container svg {
-    @apply max-w-full h-auto drop-shadow-sm min-w-[500px] transition-all duration-300;
-    /* Ensures SVGs don't get squashed unreadably small on mobile, allowing graceful horizontal scroll */
-  }
-  
-  /* Smartly invert dark-themed SVG diagrams when in Light Mode */
-  html:not(.dark) .diagram-container svg {
-    filter: invert(1) hue-rotate(180deg) brightness(1.1);
-  }
-
-  /* Two Column Layout (used by AI chapters) */
-  .two-col {
-    @apply grid grid-cols-1 xl:grid-cols-2 gap-6 my-8 items-stretch;
-  }
-
-  /* Code Block injected UI */
-  .code-block {
-    @apply relative my-6 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0d0d1f] flex flex-col shadow-sm hover:shadow-md transition-shadow;
-  }
-  .code-header {
-    @apply flex items-center justify-between bg-slate-200/50 dark:bg-white/5 border-b border-slate-200 dark:border-slate-800 px-4 py-2;
-  }
-  .code-lang {
-    @apply text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 font-mono flex items-center gap-3;
-  }
-  .code-dots {
-    @apply flex gap-1.5;
-  }
-  .code-dot {
-    @apply w-2.5 h-2.5 rounded-full;
-  }
-  .dot-red { @apply bg-[#ff5f57]; }
-  .dot-yellow { @apply bg-[#ffbd2e]; }
-  .dot-green { @apply bg-[#28ca41]; }
-  
-  .code-actions {
-    @apply flex gap-2;
-  }
-
-  .copy-btn {
-    @apply bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 text-slate-500 dark:text-slate-400 rounded-md px-3 py-1.5 text-xs font-medium cursor-pointer transition-all flex items-center gap-1.5 shadow-sm hover:shadow hover:-translate-y-[1px] hover:text-slate-900 dark:hover:text-white;
-  }
-  .copy-btn.copied {
-    @apply bg-green-50 dark:bg-green-500/10 border-green-200 dark:border-green-500/30 text-green-600 dark:text-green-400 shadow-none;
-  }
+  .diagram-container:hover { box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
+  .diagram-container svg { max-width: 100%; height: auto; min-width: 500px; }
 }
 
-/* Prism Overrides (Keep these global so injected HTML is targeted) */
+/* ─── Syntax Highlighting ─── */
 pre[class*="language-"] {
-  @apply bg-transparent !important;
-  @apply m-0 p-5 overflow-x-auto text-[13.5px] leading-relaxed font-mono text-slate-800 dark:text-[#c8d8ff] !important;
+  background: #1a1512 !important;
+  border: 1px solid #2d2926 !important;
+  border-radius: 12px !important;
+  padding: 1.25rem 1.5rem !important;
+  margin: 1.5rem 0 !important;
+  overflow-x: auto;
+  font-size: 13.5px !important;
+  line-height: 1.65 !important;
+  font-family: 'Outfit', 'JetBrains Mono', monospace !important;
 }
-
-/* Inline Code & Highlights */
-code {
-  @apply font-mono text-[0.85em] bg-[#f1f5f9] dark:bg-[#1e293b] text-[#2563eb] dark:text-[#60a5fa] px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 font-semibold !important;
-}
-strong {
-  @apply font-bold text-slate-900 dark:text-white !important;
-}
-em {
-  @apply text-blue-600 dark:text-blue-400 font-medium italic !important;
-}
-pre code {
-  @apply bg-transparent p-0 border-none font-normal text-inherit !important;
-}
-
-/* Adaptive Syntax Highlighting (Light & Dark) */
-.token.comment, .token.prolog, .token.doctype, .token.cdata { @apply text-slate-400 dark:text-slate-500; font-style: italic; }
-.token.punctuation { @apply text-slate-500 dark:text-slate-400; }
-.token.namespace { @apply opacity-70; }
-.token.property, .token.tag, .token.boolean, .token.number, .token.constant, .token.symbol, .token.deleted { @apply text-pink-600 dark:text-pink-400; }
-.token.selector, .token.attr-name, .token.string, .token.char, .token.builtin, .token.inserted { @apply text-green-600 dark:text-green-400; }
-.token.operator, .token.entity, .token.url, .language-css .token.string, .style .token.string { @apply text-amber-600 dark:text-amber-300; }
-.token.atrule, .token.attr-value, .token.keyword { @apply text-blue-600 dark:text-blue-400 font-semibold; }
-.token.function, .token.class-name { @apply text-purple-600 dark:text-purple-400 font-semibold; }
-.token.regex, .token.important, .token.variable { @apply text-orange-600 dark:text-orange-400; }
-.token.important, .token.bold { font-weight: bold; }
-.token.italic { font-style: italic; }
-
-/* Keep legacy classes just in case */
-.kw { @apply text-blue-600 dark:text-blue-400 font-semibold; }
-.ty { @apply text-purple-600 dark:text-purple-400 font-semibold; }
-.fn { @apply text-cyan-600 dark:text-cyan-400; }
-.st { @apply text-green-600 dark:text-green-400; }
-.cm { @apply text-slate-400 dark:text-slate-500; font-style: italic; }
-.nu { @apply text-orange-600 dark:text-orange-400; }
-.an { @apply text-amber-600 dark:text-amber-400; }
+.token.comment, .token.prolog { color: #78716c; font-style: italic; }
+.token.punctuation          { color: #a8a29e; }
+.token.property, .token.tag, .token.boolean, .token.number { color: #f87171; }
+.token.selector, .token.string, .token.char { color: #34d399; }
+.token.operator, .token.keyword { color: #60a5fa; }
+.token.function             { color: #fbbf24; }
+.token.class-name           { color: #c084fc; }
+.token.variable             { color: #fb923c; }

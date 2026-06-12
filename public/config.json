@@ -36,21 +36,19 @@
     {
       "title": "Production & SRE",
       "chapters": [
-        { "id": "ch-observability", "title": "Observability", "icon": "📊", "type": "html" },
-        { "id": "ch-production", "title": "Production Engineering", "icon": "🚀", "type": "html" }
+        { "id": "ch-observability-production", "title": "Observability & Production", "icon": "dY\"S", "type": "html" }
       ]
     },
     {
       "title": "Interview Prep",
       "chapters": [
-        { "id": "ch-interview", "title": "Interview Preparation", "icon": "🎯", "type": "html" },
-        { "id": "ch-cheatsheet", "title": "Senior Engineer Cheat Sheets", "icon": "📝", "type": "html" }
+        { "id": "ch-interview-cheatsheet", "title": "Interview & Cheat Sheets", "icon": "dYZ_", "type": "html" }
       ]
     },
     {
       "title": "Practice",
       "chapters": [
-        { "id": "ch-dsa", "title": "DSA: Beginner to Advanced", "icon": "🧠", "type": "html" }
+        { "id": "ch-dsa", "title": "DSA: Beginner to Advanced", "icon": "dY ", "type": "html" }
       ]
     }
   ]

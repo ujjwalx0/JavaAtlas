@@ -1,365 +1,596 @@
 import { useState, useEffect, useRef } from 'react';
-import ReactMarkdown from 'react-markdown';
-import Prism from 'prismjs';
-import 'prismjs/components/prism-java';
+import { supabase } from './supabaseClient';
+import BlockRenderer from './components/BlockRenderer';
+import AuthModal from './components/AuthModal';
+import PremiumWall from './components/PremiumWall';
+import { Toaster, toast } from 'react-hot-toast';
+import {
+  FileText, Lock, ChevronRight, X,
+  BookOpen, Sun, Moon, Download, User, LogOut,
+  Crown, Zap, ChevronDown, ArrowRight, Search,
+  Clock, Star,
+} from 'lucide-react';
 
-function App() {
-  const [config, setConfig] = useState(null);
-  const [activeChapterId, setActiveChapterId] = useState('ch-overview');
-  const [chapterData, setChapterData] = useState({ type: 'html', content: '' });
-  const [loading, setLoading] = useState(true);
-  const [sidebarOpen, setSidebarOpen] = useState(window.innerWidth > 1024);
-  const [rightSidebarOpen, setRightSidebarOpen] = useState(window.innerWidth > 1280);
-  const [theme, setTheme] = useState('dark');
-  const [headings, setHeadings] = useState([]);
-  
-  const contentRef = useRef(null);
+// ─── Loading Skeleton ────────────────────────────────────────────────────────
+const LoadingSkeleton = () => (
+  <div style={{ paddingTop: '1rem' }}>
+    {[['66%', '100%', '80%'], ['100%', '70%']].map((row, ri) => (
+      <div key={ri} style={{ marginBottom: '2rem' }}>
+        {row.map((w, i) => (
+          <div key={i} style={{ height: ri === 0 && i === 0 ? '40px' : '16px', width: w, borderRadius: '8px', background: 'var(--c-surface2)', marginBottom: '10px', animation: 'pulse 1.5s ease-in-out infinite' }} />
+        ))}
+      </div>
+    ))}
+    <div style={{ height: '200px', borderRadius: '16px', background: 'var(--c-surface2)', margin: '2rem 0', animation: 'pulse 1.5s ease-in-out infinite' }} />
+    {['100%', '90%', '75%'].map((w, i) => (
+      <div key={i} style={{ height: '16px', width: w, borderRadius: '8px', background: 'var(--c-surface2)', marginBottom: '10px', animation: 'pulse 1.5s ease-in-out infinite' }} />
+    ))}
+    <style>{`@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} } @keyframes spin{to{transform:rotate(360deg)}}`}</style>
+  </div>
+);
+
+// ─── User Menu ────────────────────────────────────────────────────────────────
+const UserMenu = ({ user, userTier, onSignOut, onUpgrade }) => {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  const isPremium = userTier === 'premium';
 
   useEffect(() => {
-    if (theme === 'dark') {
-      document.documentElement.classList.add('dark');
-      document.documentElement.setAttribute('data-theme', 'dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-      document.documentElement.setAttribute('data-theme', 'light');
-    }
-  }, [theme]);
-
-  // Load Config
-  useEffect(() => {
-    fetch('/config.json')
-      .then(res => res.json())
-      .then(data => setConfig(data));
+    const h = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', h);
+    return () => document.removeEventListener('mousedown', h);
   }, []);
 
-  // Load Chapter
-  useEffect(() => {
-    if (!config) return;
-    
-    // Find chapter type
-    let chapterType = 'html';
-    for (const section of config.sections) {
-      const ch = section.chapters.find(c => c.id === activeChapterId);
-      if (ch && ch.type) {
-        chapterType = ch.type;
-      }
-    }
+  return (
+    <div ref={ref} style={{ position: 'relative' }}>
+      <button onClick={() => setOpen(o => !o)} style={{
+        display: 'flex', alignItems: 'center', gap: '7px',
+        padding: '4px 12px 4px 5px', borderRadius: '24px',
+        border: '1px solid var(--c-border)', background: 'var(--c-surface)', cursor: 'pointer',
+      }}>
+        <div style={{ width: '26px', height: '26px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: isPremium ? 'linear-gradient(135deg,#f59e0b,#d97706)' : 'linear-gradient(135deg,var(--c-accent),var(--c-accent-2))' }}>
+          {isPremium ? <Crown style={{ width: '13px', height: '13px', color: 'white' }} /> : <User style={{ width: '13px', height: '13px', color: 'white' }} />}
+        </div>
+        <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--c-text)', maxWidth: '100px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {user.email?.split('@')[0]}
+        </span>
+        {isPremium && <span style={{ fontSize: '10px', fontWeight: 700, color: '#d97706', background: 'rgba(217,119,6,0.1)', padding: '1px 6px', borderRadius: '10px' }}>Pro</span>}
+      </button>
 
-    setLoading(true);
-    const extension = chapterType === 'markdown' ? 'md' : 'html';
-    fetch(`/chapters/${activeChapterId}.${extension}`)
-      .then(res => {
-        if (!res.ok) throw new Error('Not found');
-        return res.text();
-      })
-      .then(text => {
-        let processedText = text;
-        if (chapterType === 'html') {
-          // Remove <style> tags injected by AI
-          processedText = processedText.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
-          // Extract only the body content if a full HTML document was provided
-          const bodyMatch = processedText.match(/<body[^>]*>([\s\S]*)<\/body>/i);
-          if (bodyMatch) {
-            processedText = bodyMatch[1];
-          }
-        }
-        setChapterData({ type: chapterType, content: processedText });
-        setLoading(false);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      })
-      .catch(() => {
-        setChapterData({ type: 'html', content: `<div style="padding:100px;text-align:center"><h3>Chapter Not Found</h3><p>Could not load /chapters/${activeChapterId}.${extension}</p></div>`});
-        setLoading(false);
-      });
-  }, [activeChapterId, config]);
-
-  // Extract Headings and format Code blocks after render
-  useEffect(() => {
-    if (loading || !contentRef.current) return;
-    
-    // Process code blocks for Prism and Copy buttons
-    const preElements = contentRef.current.querySelectorAll('pre');
-    preElements.forEach((preEl) => {
-      let codeContainer = preEl.closest('.code-block');
-      
-      if (!codeContainer) {
-        codeContainer = document.createElement('div');
-        codeContainer.className = 'code-block relative my-6 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0d0d1f] flex flex-col shadow-sm';
-        preEl.parentNode.insertBefore(codeContainer, preEl);
-        codeContainer.appendChild(preEl);
-      }
-      
-      const codeEl = preEl.querySelector('code') || preEl;
-      try { Prism.highlightElement(codeEl); } catch (e) {}
-      
-      if (!codeContainer.querySelector('.copy-btn')) {
-        let header = codeContainer.querySelector('.code-header');
-        if (!header) {
-          header = document.createElement('div');
-          header.className = 'code-header flex items-center justify-between bg-slate-200/50 dark:bg-white/5 border-b border-slate-200 dark:border-slate-800 px-4 py-2';
-          
-          let langName = 'Code';
-          if (codeEl.className) {
-            const match = codeEl.className.match(/language-(\w+)/);
-            if (match) langName = match[1];
-          }
-          
-          header.innerHTML = `
-            <div class="code-dots flex gap-1.5">
-              <div class="w-2.5 h-2.5 rounded-full bg-[#ff5f57]"></div>
-              <div class="w-2.5 h-2.5 rounded-full bg-[#ffbd2e]"></div>
-              <div class="w-2.5 h-2.5 rounded-full bg-[#28ca41]"></div>
+      {open && (
+        <div style={{ position: 'absolute', right: 0, top: 'calc(100% + 8px)', minWidth: '220px', background: 'var(--c-surface)', border: '1px solid var(--c-border)', borderRadius: '14px', boxShadow: '0 12px 40px rgba(0,0,0,0.12)', padding: '8px', zIndex: 200 }}>
+          <div style={{ padding: '10px 12px 12px', borderBottom: '1px solid var(--c-border)', marginBottom: '6px' }}>
+            <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--c-text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '2px' }}>Signed in as</div>
+            <div style={{ fontSize: '13px', color: 'var(--c-text)', fontWeight: 600, wordBreak: 'break-all' }}>{user.email}</div>
+            <div style={{ marginTop: '8px', display: 'inline-block', fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: isPremium ? '#d97706' : '#6b7280', background: isPremium ? 'rgba(217,119,6,0.1)' : 'var(--c-surface2)', padding: '2px 8px', borderRadius: '10px' }}>
+              {isPremium ? '✦ Premium' : 'Free Plan'}
             </div>
-            <div class="code-lang text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 font-mono flex items-center gap-3">${langName}</div>
-          `;
-          codeContainer.insertBefore(header, codeContainer.firstChild);
-        }
+          </div>
+          {!isPremium && (
+            <button onClick={() => { setOpen(false); onUpgrade(); }} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '8px', padding: '9px 12px', borderRadius: '8px', border: 'none', background: 'linear-gradient(135deg,#2563eb,#7c3aed)', color: 'white', fontWeight: 700, fontSize: '13px', cursor: 'pointer', marginBottom: '4px' }}>
+              <Zap style={{ width: '14px', height: '14px' }} /> Upgrade to Premium
+            </button>
+          )}
+          <button onClick={() => { setOpen(false); onSignOut(); }} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '8px', padding: '9px 12px', borderRadius: '8px', border: 'none', background: 'transparent', color: 'var(--c-text-2)', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
+            onMouseEnter={e => e.currentTarget.style.background = 'var(--c-surface2)'}
+            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
+            <LogOut style={{ width: '14px', height: '14px' }} /> Sign out
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
 
-        let actions = header.querySelector('.code-actions');
-        if (!actions) {
-          actions = document.createElement('div');
-          actions.className = 'code-actions flex gap-2';
-          header.appendChild(actions);
-        }
-        
-        if (!actions.querySelector('.copy-btn')) {
-          const btn = document.createElement('button');
-          btn.className = 'copy-btn bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 text-slate-500 dark:text-slate-400 rounded-md px-3 py-1.5 text-xs font-medium cursor-pointer transition-all flex items-center gap-1.5 shadow-sm hover:shadow hover:-translate-y-[1px] hover:text-slate-900 dark:hover:text-white';
-          btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg> Copy`;
-          btn.onclick = async () => {
-            const textToCopy = codeEl.textContent;
-            const successHtml = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg> Copied!`;
-            const defaultHtml = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg> Copy`;
-            
-            const onSuccess = () => {
-              btn.innerHTML = successHtml;
-              btn.classList.add('!bg-green-50', '!dark:bg-green-500/10', '!border-green-200', '!dark:border-green-500/30', '!text-green-600', '!dark:text-green-400', 'shadow-none');
-              setTimeout(() => {
-                btn.innerHTML = defaultHtml;
-                btn.className = 'copy-btn bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 text-slate-500 dark:text-slate-400 rounded-md px-3 py-1.5 text-xs font-medium cursor-pointer transition-all flex items-center gap-1.5 shadow-sm hover:shadow hover:-translate-y-[1px] hover:text-slate-900 dark:hover:text-white';
-              }, 2000);
-            };
+// ─── Curriculum Drawer ────────────────────────────────────────────────────────
+const CurriculumDrawer = ({ categories, chapters, activeChapterId, isPremiumUser, onNavigate, onClose }) => {
+  const [search, setSearch] = useState('');
+  const [activeCategory, setActiveCategory] = useState(null);
 
-            try {
-              if (navigator.clipboard && window.isSecureContext) {
-                await navigator.clipboard.writeText(textToCopy);
-                onSuccess();
-              } else {
-                throw new Error('Clipboard API not available');
-              }
-            } catch (err) {
-              const textArea = document.createElement("textarea");
-              textArea.value = textToCopy;
-              textArea.style.position = "fixed";
-              textArea.style.left = "-999999px";
-              document.body.appendChild(textArea);
-              textArea.select();
-              try {
-                document.execCommand('copy');
-                onSuccess();
-              } catch (e) {
-                btn.innerHTML = `Failed`;
-                setTimeout(() => btn.innerHTML = defaultHtml, 2000);
-              }
-              document.body.removeChild(textArea);
-            }
-          };
-          actions.appendChild(btn);
-        }
-      }
-    });
-
-    // Extract headings for TOC
-    const hElements = contentRef.current.querySelectorAll('h2, h3, h4');
-    const newHeadings = [];
-    hElements.forEach((h, idx) => {
-      if (h.textContent.includes('Content Loading') || h.closest('.diagram-container')) return;
-      newHeadings.push({
-        idx: idx,
-        text: h.textContent,
-        level: h.tagName.toLowerCase()
-      });
-    });
-    setHeadings(newHeadings);
-    
-    // Setup QA accordions
-    const qaQuestions = contentRef.current.querySelectorAll('.qa-question');
-    qaQuestions.forEach(q => {
-      // Remove old listeners just in case
-      const newQ = q.cloneNode(true);
-      q.parentNode.replaceChild(newQ, q);
-      newQ.addEventListener('click', function() {
-        const block = this.closest('.qa-block');
-        if (block) block.classList.toggle('open');
-      });
-    });
-
-  }, [chapterData, loading, theme]);
-
-  if (!config) return <div style={{padding: '50px', textAlign: 'center'}}>Loading Config...</div>;
+  const filtered = search
+    ? chapters.filter(ch => ch.title.toLowerCase().includes(search.toLowerCase()))
+    : null;
 
   return (
-    <div className="flex pt-16 min-h-screen w-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans">
-      {/* HEADER */}
-      <header className="fixed top-0 left-0 right-0 h-16 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 flex items-center justify-between px-4 md:px-6 z-50 shadow-sm">
-        <a href="#" className="flex items-center gap-3 no-underline">
-          <div className="w-8 h-8 rounded-md bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center text-white font-bold text-lg shadow-[0_0_15px_rgba(59,130,246,0.3)]">J</div>
-          <div>
-            <div className="font-bold text-[15px] text-slate-900 dark:text-slate-100">{config.title}</div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block">{config.subtitle}</div>
+    <div style={{ position: 'fixed', inset: 0, top: '56px', zIndex: 40, display: 'flex' }}>
+      {/* Backdrop */}
+      <div onClick={onClose} style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.25)', backdropFilter: 'blur(4px)' }} />
+
+      {/* Drawer panel */}
+      <div style={{
+        position: 'relative', zIndex: 1,
+        width: '100%', maxWidth: '860px', margin: '0 auto',
+        background: 'var(--c-bg)', borderBottom: '1px solid var(--c-border)',
+        maxHeight: 'calc(100vh - 56px)', overflow: 'hidden',
+        display: 'flex', flexDirection: 'column',
+        boxShadow: '0 20px 60px rgba(0,0,0,0.15)',
+      }}>
+        {/* Search bar */}
+        <div style={{ padding: '16px 24px 12px', borderBottom: '1px solid var(--c-border)', flexShrink: 0 }}>
+          <div style={{ position: 'relative' }}>
+            <Search style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', width: '15px', height: '15px', color: 'var(--c-text-3)' }} />
+            <input
+              autoFocus
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              placeholder="Search modules…"
+              style={{ width: '100%', padding: '10px 14px 10px 40px', borderRadius: '12px', border: '1px solid var(--c-border)', background: 'var(--c-surface)', color: 'var(--c-text)', fontSize: '14px', outline: 'none', boxSizing: 'border-box' }}
+            />
           </div>
-        </a>
-        <div className="flex items-center gap-2 md:gap-3">
-          <button 
-            className="w-9 h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center transition-colors hover:border-blue-500 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20" 
-            onClick={() => setSidebarOpen(!sidebarOpen)} 
-            title="Toggle Left Menu"
-            style={{ display: window.innerWidth > 1024 ? 'flex' : 'none' }}
+        </div>
+
+        <div style={{ flex: 1, overflow: 'auto', padding: '16px 24px 24px' }}>
+          {/* Search results */}
+          {filtered ? (
+            <div>
+              <p style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--c-text-3)', marginBottom: '12px' }}>
+                {filtered.length} result{filtered.length !== 1 ? 's' : ''}
+              </p>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                {filtered.map((ch, i) => {
+                  const locked = ch.tier === 'premium' && !isPremiumUser;
+                  return (
+                    <button key={i} onClick={() => { onNavigate(ch.id); onClose(); }} style={{
+                      display: 'flex', alignItems: 'center', gap: '12px', width: '100%',
+                      padding: '10px 14px', borderRadius: '10px', border: 'none',
+                      background: activeChapterId === ch.id ? 'var(--c-accent-soft)' : 'transparent',
+                      color: 'var(--c-text)', cursor: 'pointer', textAlign: 'left',
+                    }}
+                      onMouseEnter={e => e.currentTarget.style.background = activeChapterId === ch.id ? 'var(--c-accent-soft)' : 'var(--c-surface2)'}
+                      onMouseLeave={e => e.currentTarget.style.background = activeChapterId === ch.id ? 'var(--c-accent-soft)' : 'transparent'}
+                    >
+                      <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: locked ? 'rgba(217,119,6,0.08)' : 'var(--c-accent-soft)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        {locked ? <Lock style={{ width: '13px', height: '13px', color: 'var(--c-amber)' }} /> : <FileText style={{ width: '13px', height: '13px', color: 'var(--c-accent)' }} />}
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--c-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ch.title}</div>
+                        <div style={{ fontSize: '11px', color: 'var(--c-text-3)', marginTop: '2px' }}>{ch.category}</div>
+                      </div>
+                      {ch.tier === 'premium' && (
+                        <span style={{ fontSize: '10px', fontWeight: 700, color: isPremiumUser ? 'var(--c-accent)' : 'var(--c-amber)', background: isPremiumUser ? 'var(--c-accent-soft)' : 'var(--c-amber-soft)', padding: '2px 7px', borderRadius: '8px', flexShrink: 0 }}>
+                          {isPremiumUser ? '✓ Pro' : 'Pro'}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            /* Category grid */
+            <div>
+              {/* Stats */}
+              <div style={{ display: 'flex', gap: '20px', marginBottom: '20px', paddingBottom: '16px', borderBottom: '1px solid var(--c-border)' }}>
+                {[
+                  { icon: BookOpen, label: `${chapters.length} Modules` },
+                  { icon: Clock, label: '80+ Hours' },
+                  { icon: Star, label: '200+ Patterns' },
+                ].map(({ icon: Icon, label }, i) => (
+                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 600, color: 'var(--c-text-2)' }}>
+                    <Icon style={{ width: '14px', height: '14px', color: 'var(--c-accent)' }} />
+                    {label}
+                  </div>
+                ))}
+              </div>
+
+              {/* Category accordion */}
+              {categories.map((cat, ci) => {
+                const isOpen = activeCategory === ci || cat.chapters.some(ch => ch.id === activeChapterId);
+                return (
+                  <div key={ci} style={{ marginBottom: '6px', border: '1px solid var(--c-border)', borderRadius: '14px', overflow: 'hidden' }}>
+                    <button
+                      onClick={() => setActiveCategory(isOpen ? null : ci)}
+                      style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '12px', padding: '13px 16px', background: isOpen ? 'var(--c-surface)' : 'transparent', border: 'none', cursor: 'pointer', textAlign: 'left' }}
+                    >
+                      <BookOpen style={{ width: '14px', height: '14px', color: 'var(--c-accent)', flexShrink: 0 }} />
+                      <span style={{ flex: 1, fontSize: '13.5px', fontWeight: 700, color: 'var(--c-text)' }}>{cat.title}</span>
+                      <span style={{ fontSize: '11px', color: 'var(--c-text-3)', fontWeight: 600 }}>{cat.chapters.length} modules</span>
+                      <ChevronDown style={{ width: '14px', height: '14px', color: 'var(--c-text-3)', transform: isOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s', flexShrink: 0 }} />
+                    </button>
+
+                    {isOpen && (
+                      <div style={{ borderTop: '1px solid var(--c-border)', padding: '8px', background: 'var(--c-surface)' }}>
+                        {cat.chapters.map((ch, i) => {
+                          const locked = ch.tier === 'premium' && !isPremiumUser;
+                          const isActive = ch.id === activeChapterId;
+                          return (
+                            <button key={i} onClick={() => { onNavigate(ch.id); onClose(); }} style={{
+                              width: '100%', display: 'flex', alignItems: 'center', gap: '10px', padding: '9px 12px', borderRadius: '8px',
+                              border: `1px solid ${isActive ? 'rgba(37,99,235,0.2)' : 'transparent'}`,
+                              background: isActive ? 'var(--c-accent-soft)' : 'transparent', cursor: 'pointer', textAlign: 'left', marginBottom: '2px',
+                            }}
+                              onMouseEnter={e => { if (!isActive) e.currentTarget.style.background = 'var(--c-surface2)'; }}
+                              onMouseLeave={e => { if (!isActive) e.currentTarget.style.background = 'transparent'; }}
+                            >
+                              <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: isActive ? 'var(--c-accent)' : locked ? 'var(--c-amber)' : 'var(--c-border)', flexShrink: 0 }} />
+                              <span style={{ flex: 1, fontSize: '13.5px', fontWeight: isActive ? 700 : 500, color: isActive ? 'var(--c-accent)' : 'var(--c-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ch.title}</span>
+                              {ch.tier === 'premium' && (
+                                <span style={{ fontSize: '10px', fontWeight: 700, color: isPremiumUser ? 'var(--c-accent)' : 'var(--c-amber)', flexShrink: 0 }}>
+                                  {isPremiumUser ? '✓' : <Lock style={{ width: '11px', height: '11px' }} />}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ─── Main App ──────────────────────────────────────────────────────────────────
+export default function App() {
+  const [activeChapterId, setActiveChapterId] = useState(() => {
+    const hash = window.location.hash.replace('#', '');
+    return hash || 'ch-overview';
+  });
+
+  const [chapterData, setChapterData]         = useState(null);
+  const [chapters, setChapters]               = useState([]);
+  const [categories, setCategories]           = useState([]);
+  const [loading, setLoading]                 = useState(true);
+  const [menuOpen, setMenuOpen]               = useState(false);
+  const [theme, setTheme]                     = useState('light');
+  const [readingProgress, setReadingProgress] = useState(0);
+  const [headings, setHeadings]               = useState([]);
+
+  // Auth
+  const [user, setUser]               = useState(null);
+  const [userTier, setUserTier]       = useState('free');
+  const [authLoading, setAuthLoading] = useState(true);
+  const [showAuthModal, setShowAuthModal]   = useState(false);
+  const [pendingChapterId, setPendingChapterId] = useState(null);
+
+  const contentRef = useRef(null);
+  const cache = useRef({});
+
+  // ── Sync URL Hash ────────────────────────────────────────────────────────
+  useEffect(() => {
+    if (activeChapterId) window.location.hash = activeChapterId;
+  }, [activeChapterId]);
+
+  useEffect(() => {
+    const handleHash = () => {
+      const hash = window.location.hash.replace('#', '');
+      if (hash && hash !== activeChapterId) setActiveChapterId(hash);
+    };
+    window.addEventListener('hashchange', handleHash);
+    return () => window.removeEventListener('hashchange', handleHash);
+  }, [activeChapterId]);
+
+  // ── Auth ─────────────────────────────────────────────────────────────────
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session?.user) { setUser(session.user); fetchUserTier(session.user.id); }
+      setAuthLoading(false);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_e, s) => {
+      if (s?.user) { setUser(s.user); fetchUserTier(s.user.id); }
+      else { setUser(null); setUserTier('free'); }
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const fetchUserTier = async (id) => {
+    const { data } = await supabase.from('user_profiles').select('tier').eq('id', id).single();
+    setUserTier(data?.tier || 'free');
+  };
+
+  const handleSignOut = async () => { await supabase.auth.signOut(); toast('Signed out'); };
+  const handleUpgrade = () => toast('Contact: proengineermasterclass@gmail.com', { icon: '✉️', duration: 5000 });
+  const isPremiumUser = userTier === 'premium';
+
+  // ── Theme ───────────────────────────────────────────────────────────────────
+  useEffect(() => { document.documentElement.classList.toggle('dark', theme === 'dark'); }, [theme]);
+
+  // ── Reading Progress ────────────────────────────────────────────────────────
+  useEffect(() => {
+    const fn = () => { const h = document.documentElement.scrollHeight - window.innerHeight; setReadingProgress(h > 0 ? window.scrollY / h : 0); };
+    window.addEventListener('scroll', fn, { passive: true });
+    return () => window.removeEventListener('scroll', fn);
+  }, []);
+
+  // ── Load Chapter List ───────────────────────────────────────────────────────
+  useEffect(() => {
+    supabase.from('chapters').select('id,title,category,tier,order_index,pdf_url').eq('is_published', true).order('order_index')
+      .then(({ data }) => {
+        if (!data) return;
+        setChapters(data);
+        const g = {};
+        data.forEach(ch => { const k = ch.category || 'Other'; if (!g[k]) g[k] = []; g[k].push(ch); });
+        setCategories(Object.keys(g).map(k => ({ title: k, chapters: g[k] })));
+      });
+  }, []);
+
+  // ── Load Chapter Content ────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!activeChapterId) return;
+    setMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (cache.current[activeChapterId]) { setChapterData(cache.current[activeChapterId]); setLoading(false); return; }
+    setLoading(true); setChapterData(null);
+    supabase.from('chapters').select('*').eq('id', activeChapterId).single()
+      .then(({ data, error }) => {
+        const d = (error || !data) ? { type: 'error' } : { type: 'json', blocks: data.blocks || [], pdfUrl: data.pdf_url, tier: data.tier };
+        cache.current[activeChapterId] = d;
+        setChapterData(d); setLoading(false);
+      });
+  }, [activeChapterId]);
+
+  // ── Extract TOC Headings ────────────────────────────────────────────────────
+  useEffect(() => {
+    if (loading || !contentRef.current) return;
+    const els = contentRef.current.querySelectorAll('h2, h3');
+    setHeadings(Array.from(els).map((el, i) => ({ i, text: el.textContent.replace(/^#+\s*/, '').trim(), level: el.tagName })).filter(h => h.text));
+  }, [chapterData, loading]);
+
+  // ── Navigate with premium gate ──────────────────────────────────────────────
+  const navigateTo = (id) => {
+    const ch = chapters.find(c => c.id === id);
+    if (ch?.tier === 'premium' && !isPremiumUser && !user) {
+      setPendingChapterId(id); setShowAuthModal(true); return;
+    }
+    setActiveChapterId(id);
+  };
+
+  const handleAuthSuccess = () => {
+    if (pendingChapterId) { setActiveChapterId(pendingChapterId); setPendingChapterId(null); }
+    toast.success('Welcome back! 👋');
+  };
+
+  const currentIdx = chapters.findIndex(c => c.id === activeChapterId);
+  const prevCh = currentIdx > 0 ? chapters[currentIdx - 1] : null;
+  const nextCh = currentIdx < chapters.length - 1 ? chapters[currentIdx + 1] : null;
+  const isOverview = activeChapterId === 'ch-overview' || activeChapterId === null;
+  const activeChapterMeta = chapters.find(c => c.id === activeChapterId);
+  const isGated = activeChapterMeta?.tier === 'premium' && !isPremiumUser;
+  const previewBlocks = chapterData?.blocks?.slice(0, 3) || [];
+
+  return (
+    <div className="min-h-screen" style={{ background: 'var(--c-bg)', color: 'var(--c-text)' }}>
+      <Toaster position="bottom-right" toastOptions={{ style: { background: 'var(--c-surface)', color: 'var(--c-text)', border: '1px solid var(--c-border)', borderRadius: '10px', boxShadow: '0 4px 24px rgba(0,0,0,0.1)' } }} />
+      <div className="bg-ambient" />
+
+      {showAuthModal && <AuthModal onClose={() => { setShowAuthModal(false); setPendingChapterId(null); }} onSuccess={handleAuthSuccess} />}
+
+      {/* Progress bar */}
+      <div style={{ position: 'fixed', top: 0, left: 0, right: 0, height: '2px', zIndex: 100, pointerEvents: 'none' }}>
+        <div style={{ height: '100%', width: `${readingProgress * 100}%`, background: 'linear-gradient(to right,var(--c-accent),var(--c-accent-2))', transition: 'width 0.1s ease-out' }} />
+      </div>
+
+      {/* ── Header ── */}
+      <header style={{
+        position: 'sticky', top: 0, zIndex: 50, height: '56px',
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        padding: '0 20px', borderBottom: '1px solid var(--c-border)',
+        background: 'rgba(249,247,244,0.9)', backdropFilter: 'blur(20px)',
+      }}>
+        <style>{`html.dark header { background: rgba(12,10,9,0.9) !important; }`}</style>
+
+        {/* Logo */}
+        <button onClick={() => navigateTo('ch-overview')} style={{ display: 'flex', alignItems: 'center', gap: '10px', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+          <div style={{ width: '30px', height: '30px', borderRadius: '9px', background: 'linear-gradient(135deg,var(--c-accent),var(--c-accent-2))', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontWeight: 800, fontSize: '14px', boxShadow: '0 2px 8px rgba(37,99,235,0.3)' }}>J</div>
+          <span style={{ fontWeight: 800, fontSize: '15px', color: 'var(--c-text)', fontFamily: "'Plus Jakarta Sans',sans-serif" }}>Pro Engineer</span>
+          <span style={{ fontSize: '11px', fontWeight: 600, padding: '2px 8px', borderRadius: '12px', background: 'var(--c-accent-soft)', color: 'var(--c-accent)', display: 'none' }} className="sm-inline">Masterclass</span>
+        </button>
+
+        {/* Right actions */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <button
+            onClick={() => setMenuOpen(o => !o)}
+            style={{ display: 'flex', alignItems: 'center', gap: '7px', padding: '6px 12px', borderRadius: '10px', border: '1px solid var(--c-border)', background: menuOpen ? 'var(--c-surface2)' : 'var(--c-surface)', color: 'var(--c-text)', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transform: sidebarOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.3s' }}>
-              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-              <line x1="9" y1="3" x2="9" y2="21"></line>
-            </svg>
+            {menuOpen ? <X style={{ width: '14px', height: '14px' }} /> : <BookOpen style={{ width: '14px', height: '14px' }} />}
+            <span>Curriculum</span>
+            <ChevronDown style={{ width: '12px', height: '12px', opacity: 0.5, transform: menuOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
           </button>
-          
-          <button className="w-9 h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center transition-colors hover:border-blue-500 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title="Toggle Theme">
-            {theme === 'dark' ? '☀️' : '🌙'}
+
+          <button onClick={() => setTheme(t => t === 'dark' ? 'light' : 'dark')} style={{ width: '34px', height: '34px', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--c-border)', background: 'var(--c-surface)', color: 'var(--c-text-2)', cursor: 'pointer' }}>
+            {theme === 'dark' ? <Sun style={{ width: '15px', height: '15px' }} /> : <Moon style={{ width: '15px', height: '15px' }} />}
           </button>
-          
-          <button className="w-9 h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex lg:hidden items-center justify-center transition-colors hover:border-blue-500 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20" onClick={() => setSidebarOpen(!sidebarOpen)} title="Menu">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
-          </button>
+
+          {!authLoading && (
+            user ? (
+              <UserMenu user={user} userTier={userTier} onSignOut={handleSignOut} onUpgrade={handleUpgrade} />
+            ) : (
+              <button onClick={() => setShowAuthModal(true)} style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '7px 14px', borderRadius: '10px', border: 'none', background: 'linear-gradient(135deg,var(--c-accent),var(--c-accent-2))', color: 'white', fontWeight: 700, fontSize: '13px', cursor: 'pointer', boxShadow: '0 2px 10px rgba(37,99,235,0.25)' }}>
+                <User style={{ width: '13px', height: '13px' }} /> Sign In
+              </button>
+            )
+          )}
         </div>
       </header>
 
-      {/* SIDEBAR OVERLAY (Mobile) */}
-      <div 
-        className={`fixed inset-0 bg-black/50 z-40 lg:hidden transition-opacity duration-300 ${sidebarOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
-        onClick={() => setSidebarOpen(false)}
-      ></div>
+      {/* ── Curriculum Drawer ── */}
+      {menuOpen && (
+        <CurriculumDrawer
+          categories={categories}
+          chapters={chapters}
+          activeChapterId={activeChapterId}
+          isPremiumUser={isPremiumUser}
+          onNavigate={(id) => { navigateTo(id); }}
+          onClose={() => setMenuOpen(false)}
+        />
+      )}
 
-      {/* SIDEBAR */}
-      <nav 
-        className={`fixed top-16 left-0 h-[calc(100vh-4rem)] w-72 overflow-y-auto bg-white/95 dark:bg-[#0f0f1a]/95 backdrop-blur-xl border-r border-slate-200 dark:border-slate-800 py-5 z-50 transition-transform duration-300 ease-in-out ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`} 
-        id="sidebar"
-      >
-        <div className="px-5 mb-4 relative">
-          <span className="absolute left-8 top-1/2 -translate-y-1/2 text-slate-400 text-sm">🔍</span>
-          <input className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-md py-2 px-3 pl-9 text-sm focus:outline-none focus:border-blue-500 dark:focus:border-blue-500 text-slate-900 dark:text-slate-100 transition-colors" type="text" placeholder="Search chapters..." />
-        </div>
-        <div id="navContent">
-          {config.sections.map((section, idx) => (
-            <div key={idx}>
-              <div className="mb-2">
-                <div className="text-[10px] font-bold uppercase tracking-[1.5px] text-slate-500 dark:text-slate-400 px-5 py-2">{section.title}</div>
-                {section.chapters.map((ch, cIdx) => (
-                  <a 
-                    key={cIdx}
-                    className={`flex items-center px-3.5 py-2.5 mx-3 mb-1 rounded-md text-sm font-medium transition-all cursor-pointer border ${activeChapterId === ch.id ? 'bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-500/30 shadow-[inset_0_0_15px_rgba(59,130,246,0.05)]' : 'border-transparent text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/50 hover:text-slate-900 dark:hover:text-slate-200'}`}
-                    onClick={() => {
-                      setActiveChapterId(ch.id);
-                      if (window.innerWidth <= 1024) setSidebarOpen(false);
-                    }}
-                  >
-                    <span className="text-[14px] w-[18px] shrink-0 mr-2.5">{ch.icon}</span> {ch.title}
-                  </a>
-                ))}
-              </div>
-              {idx < config.sections.length - 1 && <div className="h-px bg-slate-200 dark:bg-slate-800 my-3 mx-5"></div>}
-            </div>
-          ))}
-        </div>
-      </nav>
+      {/* ── Main ── */}
+      <main style={{ maxWidth: '752px', margin: '0 auto', padding: '3rem 1.5rem 6rem' }}>
 
-      {/* MAIN CONTENT */}
-      <main className={`flex-1 transition-[margin] duration-300 ease-in-out min-w-0 flex flex-col xl:flex-row items-start ${sidebarOpen ? 'lg:ml-72' : 'ml-0'}`}>
-        
-        {/* CENTER COLUMN */}
-        <div className="flex-1 w-full max-w-4xl mx-auto px-6 sm:px-12 py-10 lg:py-16">
-          {activeChapterId === 'ch-overview' && !loading && (
-            <div className="bg-gradient-to-br from-blue-50 to-white dark:from-slate-900 dark:to-slate-950 border border-slate-200 dark:border-slate-800 rounded-3xl p-10 sm:p-14 mb-12 relative overflow-hidden shadow-sm">
-              <div className="absolute -top-40 -right-20 w-96 h-96 bg-blue-500/10 rounded-full blur-3xl pointer-events-none"></div>
-              <div className="absolute -bottom-40 -left-20 w-96 h-96 bg-purple-500/10 rounded-full blur-3xl pointer-events-none"></div>
-              <div className="relative z-10">
-                <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-blue-600 dark:text-blue-400 mb-6 px-4 py-1.5 border border-blue-200 dark:border-blue-500/30 rounded-full bg-blue-50 dark:bg-blue-500/10">🚀 Staff Engineer Edition • 2024-2025</div>
-                <h1 className="text-4xl md:text-5xl lg:text-6xl font-extrabold text-slate-900 dark:text-white tracking-tight mb-5 max-w-3xl leading-[1.15] font-serif">Master Java Backend Engineering.</h1>
-                <p className="text-lg sm:text-xl text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">The definitive guide to JVM internals, Spring Boot, distributed systems, and system design for top-tier tech interviews.</p>
+        {/* ─── OVERVIEW ─── */}
+        {isOverview && (
+          <div className="fade-in">
+            {/* Hero */}
+            <div style={{ marginBottom: '4rem', paddingTop: '1rem' }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', padding: '4px 12px', borderRadius: '20px', marginBottom: '1.5rem', background: 'var(--c-accent-soft)', color: 'var(--c-accent)', border: '1px solid rgba(37,99,235,0.15)' }}>
+                🚀 Staff Engineer Edition
               </div>
-            </div>
-          )}
-
-          <div 
-            id="chapterContent" 
-            ref={contentRef} 
-            className="prose prose-slate dark:prose-invert max-w-none prose-headings:font-serif prose-h2:text-3xl prose-h2:font-extrabold prose-h2:border-b-2 prose-h2:border-slate-200 dark:prose-h2:border-slate-800 prose-h2:pb-4 prose-h2:mt-12 prose-h3:text-2xl prose-h3:font-bold prose-h3:mt-8 prose-h4:text-xl prose-h4:font-bold prose-p:text-[17px] prose-p:leading-relaxed prose-p:text-slate-700 dark:prose-p:text-slate-300 prose-li:text-[17px] prose-li:text-slate-700 dark:prose-li:text-slate-300 prose-strong:font-extrabold prose-strong:text-slate-900 dark:prose-strong:text-white prose-a:font-semibold prose-a:text-blue-600 dark:prose-a:text-blue-400 hover:prose-a:text-blue-500 prose-code:text-blue-700 dark:prose-code:text-blue-300 prose-code:bg-blue-50 dark:prose-code:bg-blue-900/30 prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded prose-code:font-bold prose-code:before:content-none prose-code:after:content-none"
-          >
-            {loading ? (
-              <div className="text-center py-20">
-                <div className="text-5xl mb-6 animate-pulse">⏳</div>
-                <h3 className="text-2xl font-bold text-slate-400">Content Loading...</h3>
-              </div>
-            ) : (
-              <>
-                {chapterData.type === 'markdown' ? (
-                  <ReactMarkdown>{chapterData.content}</ReactMarkdown>
-                ) : (
-                  <div dangerouslySetInnerHTML={{ __html: chapterData.content }} />
+              <h1 style={{ fontSize: 'clamp(2.5rem,6vw,3.75rem)', fontWeight: 800, letterSpacing: '-0.04em', lineHeight: 1.08, color: 'var(--c-text)', fontFamily: "'Plus Jakarta Sans',sans-serif", marginBottom: '1.25rem', marginTop: 0 }}>
+                Master Advanced<br />Engineering.
+              </h1>
+              <p style={{ fontSize: '18px', lineHeight: 1.75, color: 'var(--c-text-2)', maxWidth: '50ch', marginBottom: '2rem', marginTop: 0 }}>
+                The definitive handbook for Java Backend Engineers aiming for Staff/Principal roles at FAANG and top-tier companies.
+              </p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+                <button onClick={() => chapters.length > 0 && navigateTo(chapters[0].id)} style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '12px 24px', borderRadius: '12px', border: 'none', background: 'linear-gradient(135deg,var(--c-accent),var(--c-accent-2))', color: 'white', fontWeight: 700, fontSize: '14px', cursor: 'pointer', boxShadow: '0 4px 20px rgba(37,99,235,0.25)' }}>
+                  Start Learning <ArrowRight style={{ width: '15px', height: '15px' }} />
+                </button>
+                {!user && (
+                  <button onClick={() => setShowAuthModal(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '12px 20px', borderRadius: '12px', border: '1px solid var(--c-border)', background: 'var(--c-surface)', color: 'var(--c-text)', fontWeight: 600, fontSize: '14px', cursor: 'pointer' }}>
+                    <User style={{ width: '14px', height: '14px' }} /> Sign In
+                  </button>
                 )}
-              </>
-            )}
-          </div>
-        </div>
-        
-        {/* RIGHT STICKY TOC */}
-        {!loading && headings.length > 0 && (
-          <div className={`hidden xl:block shrink-0 sticky top-24 pb-24 max-h-[calc(100vh-6rem)] transition-all duration-500 ease-in-out ${rightSidebarOpen ? 'w-64 pr-8 opacity-100 translate-x-0' : 'w-0 pr-0 opacity-0 translate-x-full overflow-hidden'}`}>
-            <h4 className="text-sm font-bold uppercase tracking-widest text-slate-900 dark:text-white mb-5 flex items-center gap-2">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
-              On This Page
-            </h4>
-            <ul className="space-y-3 text-[13px] border-l border-slate-200 dark:border-slate-800 ml-1">
-              {headings.map((h, i) => (
-                <li key={i} className={h.level === 'h4' ? 'pl-6' : 'pl-4'}>
-                  <a 
-                    href={`#heading-${h.idx}`}
-                    className="text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 transition-colors font-medium block cursor-pointer"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      const target = contentRef.current.querySelectorAll('h2, h3, h4')[h.idx];
-                      if (target) {
-                        const y = target.getBoundingClientRect().top + window.scrollY - 80;
-                        window.scrollTo({ top: y, behavior: 'smooth' });
-                      }
-                    }}
-                  >
-                    {h.text}
-                  </a>
-                </li>
+              </div>
+            </div>
+
+            {/* Stats */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '12px', marginBottom: '4rem' }}>
+              {[{ v: chapters.length || 20, l: 'Modules' }, { v: '80+', l: 'Hours' }, { v: '200+', l: 'Patterns' }].map((s, i) => (
+                <div key={i} style={{ textAlign: 'center', padding: '1.25rem 1rem', borderRadius: '16px', border: '1px solid var(--c-border)', background: 'var(--c-surface)' }}>
+                  <div style={{ fontSize: '2rem', fontWeight: 800, color: 'var(--c-accent)', fontFamily: "'Plus Jakarta Sans',sans-serif", lineHeight: 1.1 }}>{s.v}</div>
+                  <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--c-text-3)', marginTop: '4px' }}>{s.l}</div>
+                </div>
               ))}
-            </ul>
+            </div>
+
+            {/* Curriculum — category sections */}
+            {categories.map((cat, ci) => (
+              <div key={ci} style={{ marginBottom: '3rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '1rem' }}>
+                  <BookOpen style={{ width: '14px', height: '14px', color: 'var(--c-accent)', flexShrink: 0 }} />
+                  <span style={{ fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--c-accent)' }}>{cat.title}</span>
+                  <div style={{ flex: 1, height: '1px', background: 'var(--c-border)' }} />
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))', gap: '10px' }}>
+                  {cat.chapters.map((ch, i) => {
+                    const locked = ch.tier === 'premium' && !isPremiumUser;
+                    return (
+                      <button key={i} onClick={() => navigateTo(ch.id)} style={{
+                        display: 'flex', alignItems: 'flex-start', gap: '12px', padding: '14px 16px',
+                        borderRadius: '14px', border: `1px solid ${activeChapterId === ch.id ? 'rgba(37,99,235,0.3)' : 'var(--c-border)'}`,
+                        background: activeChapterId === ch.id ? 'var(--c-accent-soft)' : 'var(--c-surface)',
+                        cursor: 'pointer', textAlign: 'left', transition: 'all 0.15s', width: '100%',
+                      }}
+                        onMouseEnter={e => { if (activeChapterId !== ch.id) { e.currentTarget.style.borderColor = 'rgba(37,99,235,0.2)'; e.currentTarget.style.transform = 'translateY(-1px)'; e.currentTarget.style.boxShadow = '0 4px 16px rgba(0,0,0,0.08)'; } }}
+                        onMouseLeave={e => { if (activeChapterId !== ch.id) { e.currentTarget.style.borderColor = 'var(--c-border)'; e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = 'none'; } }}
+                      >
+                        <div style={{ width: '32px', height: '32px', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, background: locked ? 'rgba(217,119,6,0.08)' : 'var(--c-accent-soft)' }}>
+                          {locked ? <Lock style={{ width: '13px', height: '13px', color: 'var(--c-amber)' }} /> : <FileText style={{ width: '13px', height: '13px', color: 'var(--c-accent)' }} />}
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '2px' }}>
+                            <span style={{ fontSize: '14px', fontWeight: 600, color: activeChapterId === ch.id ? 'var(--c-accent)' : 'var(--c-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ch.title}</span>
+                          </div>
+                          {ch.tier === 'premium' && (
+                            <span style={{ fontSize: '10px', fontWeight: 700, color: isPremiumUser ? 'var(--c-accent)' : 'var(--c-amber)', background: isPremiumUser ? 'var(--c-accent-soft)' : 'var(--c-amber-soft)', padding: '1px 7px', borderRadius: '8px' }}>
+                              {isPremiumUser ? 'Premium ✓' : 'Premium'}
+                            </span>
+                          )}
+                        </div>
+                        <ChevronRight style={{ width: '14px', height: '14px', color: 'var(--c-text-3)', flexShrink: 0, marginTop: '4px' }} />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         )}
 
-        {/* FLOATING TOC TOGGLE (COOL STYLE) */}
-        {!loading && headings.length > 0 && (
-          <button
-            onClick={() => setRightSidebarOpen(!rightSidebarOpen)}
-            className={`hidden xl:flex fixed top-32 transition-all duration-500 ease-in-out z-40 items-center justify-center shadow-sm hover:shadow-md border border-r-0 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer ${rightSidebarOpen ? 'right-[245px] w-8 h-10 rounded-l-lg bg-slate-50 dark:bg-slate-900/50 backdrop-blur-sm' : 'right-0 w-12 h-14 rounded-l-2xl'}`}
-            title={rightSidebarOpen ? "Close Table of Contents" : "Open Table of Contents"}
-          >
-            <svg 
-              width={rightSidebarOpen ? "16" : "22"} 
-              height={rightSidebarOpen ? "16" : "22"} 
-              viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" 
-              style={{ transform: rightSidebarOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.5s ease-in-out' }}
-            >
-              <polyline points="15 18 9 12 15 6"></polyline>
-            </svg>
-          </button>
+        {/* ─── CHAPTER VIEW ─── */}
+        {!isOverview && (
+          <div className="fade-in">
+            {/* PDF download */}
+            {!loading && chapterData?.pdfUrl && isPremiumUser && (
+              <div style={{ marginBottom: '2rem', padding: '1rem 1.25rem', borderRadius: '14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', background: 'var(--c-amber-soft)', border: '1px solid rgba(217,119,6,0.2)' }}>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--c-amber)', display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '2px' }}>
+                    <Download style={{ width: '13px', height: '13px' }} /> Downloadable PDF
+                  </div>
+                  <p style={{ fontSize: '12px', color: 'var(--c-text-2)', margin: 0 }}>Offline version available</p>
+                </div>
+                <a href={chapterData.pdfUrl} target="_blank" rel="noopener noreferrer" style={{ padding: '7px 14px', borderRadius: '8px', background: 'var(--c-amber)', color: 'white', fontWeight: 700, fontSize: '12px', textDecoration: 'none', flexShrink: 0 }}>Download</a>
+              </div>
+            )}
+
+            {/* Inline TOC */}
+            {!loading && !isGated && headings.length > 2 && (
+              <div style={{ marginBottom: '2.5rem', padding: '1.25rem 1.5rem', borderRadius: '16px', border: '1px solid var(--c-border)', background: 'var(--c-surface)' }}>
+                <p style={{ fontSize: '10px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--c-text-3)', marginBottom: '12px', marginTop: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <BookOpen style={{ width: '12px', height: '12px' }} /> In this module
+                </p>
+                <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  {headings.map((h, i) => (
+                    <li key={i}>
+                      <button onClick={() => { const els = contentRef.current?.querySelectorAll('h2,h3') || []; const el = els[h.i]; if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 80, behavior: 'smooth' }); }}
+                        style={{ width: '100%', textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', paddingTop: '4px', paddingBottom: '4px', paddingLeft: h.level === 'H3' ? '16px' : '0', paddingRight: '0' }}>
+                        <div style={{ width: '4px', height: '4px', borderRadius: '50%', background: 'var(--c-accent)', flexShrink: 0, opacity: 0.6 }} />
+                        <span style={{ fontSize: '13.5px', fontWeight: 500, color: 'var(--c-text-2)', lineHeight: 1.4 }}
+                          onMouseEnter={e => e.target.style.color = 'var(--c-accent)'}
+                          onMouseLeave={e => e.target.style.color = 'var(--c-text-2)'}
+                        >{h.text}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Chapter Content */}
+            <div ref={contentRef}>
+              {loading ? <LoadingSkeleton /> :
+                isGated ? (
+                  <PremiumWall
+                    chapterTitle={activeChapterMeta?.title}
+                    onUpgrade={() => { if (!user) setShowAuthModal(true); else handleUpgrade(); }}
+                    previewContent={<div style={{ pointerEvents: 'none', userSelect: 'none' }}>{previewBlocks.map((b, i) => <BlockRenderer key={i} block={b} />)}</div>}
+                  />
+                ) : chapterData?.type === 'json' ? (
+                  chapterData.blocks.map((b, i) => <BlockRenderer key={i} block={b} />)
+                ) : (
+                  <p style={{ color: 'var(--c-text-3)' }}>Content unavailable.</p>
+                )
+              }
+            </div>
+
+            {/* Prev / Next */}
+            {!loading && !isGated && (prevCh || nextCh) && (
+              <div style={{ marginTop: '5rem', paddingTop: '2rem', borderTop: '1px solid var(--c-border)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                {prevCh ? (
+                  <button onClick={() => navigateTo(prevCh.id)} style={{ padding: '1.25rem', borderRadius: '14px', border: '1px solid var(--c-border)', background: 'var(--c-surface)', cursor: 'pointer', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '4px' }}
+                    onMouseEnter={e => { e.currentTarget.style.borderColor = 'rgba(37,99,235,0.2)'; e.currentTarget.style.background = 'var(--c-accent-soft)'; }}
+                    onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--c-border)'; e.currentTarget.style.background = 'var(--c-surface)'; }}>
+                    <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--c-text-3)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <ChevronRight style={{ width: '12px', height: '12px', transform: 'rotate(180deg)' }} /> Previous
+                    </span>
+                    <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--c-text)' }}>{prevCh.title}</span>
+                  </button>
+                ) : <div />}
+                {nextCh ? (
+                  <button onClick={() => navigateTo(nextCh.id)} style={{ padding: '1.25rem', borderRadius: '14px', border: '1px solid var(--c-border)', background: 'var(--c-surface)', cursor: 'pointer', textAlign: 'right', display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-end' }}
+                    onMouseEnter={e => { e.currentTarget.style.borderColor = 'rgba(37,99,235,0.2)'; e.currentTarget.style.background = 'var(--c-accent-soft)'; }}
+                    onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--c-border)'; e.currentTarget.style.background = 'var(--c-surface)'; }}>
+                    <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--c-text-3)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      Next <ChevronRight style={{ width: '12px', height: '12px' }} />
+                    </span>
+                    <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--c-text)' }}>{nextCh.title}</span>
+                  </button>
+                ) : <div />}
+              </div>
+            )}
+
+            <footer style={{ marginTop: '4rem', paddingTop: '2rem', borderTop: '1px solid var(--c-border)', textAlign: 'center' }}>
+              <p style={{ fontSize: '12px', color: 'var(--c-text-3)', margin: 0 }}>© {new Date().getFullYear()} Pro Engineer Masterclass · All rights reserved</p>
+            </footer>
+          </div>
         )}
       </main>
     </div>
   );
 }
-
-export default App;
